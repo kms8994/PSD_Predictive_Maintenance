@@ -119,10 +119,11 @@ class Calibrated:
     weather: dict | None = None  # 이 소분류의 날씨 민감도(전 역 공통): {"estimated", "reason", "w": {묶음: 값}, "p": {묶음: P(w>0)}, "off": [...]}
     speed: float = 1.0  # 이 역의 평균 나이 먹는 속도(1 + Σ w × (역 평균 점수 − 1)). 달력 주기 = 유효 주기 ÷ speed
     # 담당자 기준(status_settings 표, 2026-11-28). 수동 주기를 두면 years·raw·범위가 그 값이 되고, 학습값은 learned_years에 남는다
-    red_days: int = 182  # 남은 기간이 이만큼 이하면 교체 임박
-    yellow_days: int = 365  # 이만큼 이하면 주의
+    high_prob: float = 0.25  # 앞으로 6개월 안 고장 가능성이 이 이상이면 "높음"(psd/status.py)
+    mid_prob: float = 0.10  # 이 이상이면 "보통"
     manual_years: float | None = None
     learned_years: float = math.nan  # 학습한 주기(수동 주기를 두기 전 값, 10년 제한 후)
+    type_failures: int = 0  # 이 장애부위의 전 역 고장 수 — 적으면 화면에 "기록 부족"(psd/status.py MIN_KNOWN_FAILURES)
 
     @property
     def capped(self) -> bool:
@@ -376,7 +377,7 @@ def _weather_version(session: Session) -> tuple:
 _cache: dict = {}  # {"key": 데이터 버전, "map": 전체 역 결과} — 마지막 한 벌만 둔다
 
 
-DEFAULT_RULE = {"red_days": 182, "yellow_days": 365, "manual_years": None}
+DEFAULT_RULE = {"high_prob": 0.25, "mid_prob": 0.10, "manual_years": None}
 ALL_PARTS = "*"  # status_settings의 기본 기준 줄
 
 
@@ -393,16 +394,16 @@ def status_rules(session: Session) -> dict[str, dict]:
     base = dict(DEFAULT_RULE)
     if ALL_PARTS in rows:
         r = rows[ALL_PARTS]
-        base.update({k: v for k, v in (("red_days", r.red_days), ("yellow_days", r.yellow_days)) if v is not None})
+        base.update({k: v for k, v in (("high_prob", r.high_prob), ("mid_prob", r.mid_prob)) if v is not None})
     out = {ALL_PARTS: base}
     for code, r in rows.items():
         if code == ALL_PARTS:
             continue
         rule = dict(base)
-        rule.update({k: v for k, v in (("red_days", r.red_days), ("yellow_days", r.yellow_days), ("manual_years", r.manual_years))
+        rule.update({k: v for k, v in (("high_prob", r.high_prob), ("mid_prob", r.mid_prob), ("manual_years", r.manual_years))
                      if v is not None})
-        if rule["yellow_days"] <= rule["red_days"]:  # 기본과 섞여 거꾸로 되면 주의 구간을 없앤다(임박만)
-            rule["yellow_days"] = rule["red_days"]
+        if rule["mid_prob"] >= rule["high_prob"]:  # 기본과 섞여 거꾸로 되면 보통 구간을 없앤다(높음만)
+            rule["mid_prob"] = rule["high_prob"]
         out[code] = rule
     return out
 
@@ -422,7 +423,7 @@ def apply_rules(cal: Calibrated, rule: dict) -> Calibrated:
     from dataclasses import replace
 
     learned = cal.years if math.isnan(cal.learned_years) else cal.learned_years
-    out = replace(cal, red_days=int(rule["red_days"]), yellow_days=int(rule["yellow_days"]), learned_years=learned, manual_years=None)
+    out = replace(cal, high_prob=float(rule["high_prob"]), mid_prob=float(rule["mid_prob"]), learned_years=learned, manual_years=None)
     m = rule.get("manual_years")
     if m:
         out = replace(out, years=min(float(m), MAX_YEARS), raw_years=float(m), lo_years=float(m), hi_years=float(m), manual_years=float(m))
@@ -541,4 +542,42 @@ def _compute(session: Session, today: date) -> dict[tuple[int, str], Calibrated]
             out[k] = replace(fit, years=min(raw, MAX_YEARS), raw_years=raw, lo_years=fit.lo_years / speed, hi_years=fit.hi_years / speed,
                              weather=info, speed=round(speed, 4))
     rules = status_rules(session)
-    return {k: apply_rules(c, rules.get(k[1], rules[ALL_PARTS])) for k, c in out.items()}
+    type_failures: dict[str, int] = {}
+    for (_sid, code), c in out.items():
+        type_failures[code] = type_failures.get(code, 0) + c.failures
+    return {k: replace(apply_rules(c, rules.get(k[1], rules[ALL_PARTS])), type_failures=type_failures[k[1]]) for k, c in out.items()}
+
+
+# ---------- 지금 나이와 앞으로 고장 가능성 (2026-11-28 화면 정리, psd/status.py·psd/demand.py가 같이 쓴다) ----------
+
+
+def current_ages(session: Session, at: date) -> dict[int, float]:
+    """부품 id → at 날의 가상 나이(년). 기록을 조치대로 이어 센다(교체 0, 수리·조정 그대로, 단순교체 절반 — AGE_FACTOR)."""
+    rec_q = (select(ReplacementRecord.station_id, ReplacementRecord.door_id, ReplacementPart.part_type_code,
+                    ReplacementRecord.replaced_on, ReplacementRecord.reason, ReplacementRecord.action)
+             .join(ReplacementPart, ReplacementPart.record_id == ReplacementRecord.id))
+    records: dict[tuple, list] = {}
+    for sid, door_id, code, d, reason, action in session.execute(rec_q):
+        records.setdefault((sid, door_id, code), []).append((d, reason, action))
+    out = {}
+    for pid, sid, door_id, code in session.execute(select(Part.id, Part.station_id, Part.door_id, Part.part_type_code)):
+        start = PSD_START.get(sid)
+        if start is None:
+            continue
+        iv = part_intervals(start, records.get((sid, door_id, code), []), at)
+        out[pid] = iv[-1][0] + iv[-1][1] if iv else 0.0
+    return out
+
+
+def life_scale(cal: Calibrated) -> tuple[float, float]:
+    """(와이블 척도 η, 형상 β). 평균 수명은 10년 제한 전 값(수동 주기면 그 값)."""
+    beta = float(cal.shape) if math.isfinite(cal.shape) and cal.shape > 0 else 2.0
+    mean = float(cal.raw_years) if math.isfinite(cal.raw_years) and cal.raw_years > 0 else float(cal.years)
+    return mean / math.gamma(1 + 1 / beta), beta
+
+
+def fail_prob(age: float, cal: Calibrated, horizon_years: float = 0.5) -> float:
+    """지금 나이 age까지 버틴 부품이 앞으로 horizon_years 안에 고장 날 가능성(조건부 와이블)."""
+    eta, beta = life_scale(cal)
+    a = max(age, 0.0)
+    return float(1.0 - math.exp(-(((a + horizon_years) / eta) ** beta - (a / eta) ** beta)))

@@ -62,21 +62,22 @@ def test_part_detail_observatory_is_a_real_aws_station_name():
 # ---------- 2026-10-27: 관리 현황(교체 예정 목록, 최근 교체 기록) ----------
 
 
-def test_work_items_groups_add_up_and_stay_within_the_period():
-    data = client.get("/api/work-items?within_days=730").json()
-    assert data["part_count"] == sum(x["count"] for x in data["items"])
-    for x in data["items"]:
-        # 초록은 기간 안에 든 것만, 그 외(위험·확인 필요·주의)는 기간과 상관없이 들어온다
-        assert x["status"] != "초록" or x["days_left"] <= 730
-        assert (x["part_id"] is not None) == (x["count"] == 1)
-
-
-def test_work_items_are_sorted_most_urgent_first():
+def test_work_items_are_high_mid_and_record_shortage_groups_most_urgent_first():
+    """2026-11-28: 챙길 목록 = 6개월 고장 가능성이 높음·보통(+기록 부족)인 부품을 역 x 부품 x 상태로 묶은 것, 높은 순."""
     from psd.status import RANK
 
-    items = client.get("/api/work-items?within_days=1095").json()["items"]
-    keys = [(RANK[x["status"]], x["days_left"]) for x in items]
+    data = client.get("/api/work-items").json()
+    items = data["items"]
+    assert data["part_count"] == sum(x["count"] for x in items)
+    assert all(x["status"] != "초록" for x in items)
+    keys = [(RANK[x["status"]], -x["prob"]) for x in items]
     assert keys == sorted(keys)
+    for x in items:
+        assert (x["part_id"] is not None) == (x["count"] == 1)
+        assert 0 <= x["prob"] <= 1 and x["prob"] * x["count"] >= x["expected"] - 0.01  # 가장 높은 가능성 x 개수 ≥ 합(합은 소수 둘째 자리 반올림)
+        assert 0 <= x["repeat"] <= x["count"]
+    counts = client.get("/api/stations").json()["totals"]
+    assert sum(x["count"] for x in items if x["status"] == "빨강") == counts["빨강"]
 
 
 def test_stations_data_quality_counts_parts_without_records():
@@ -100,6 +101,8 @@ def test_station_part_summary_adds_up_and_shows_the_most_urgent_unit():
         # 표시하는 상태는 그 부품 중 가장 급한 것이어야 한다
         assert p["counts"][p["status"]] > 0
         assert all(RANK[s] >= RANK[p["status"]] for s, n in p["counts"].items() if n)
+        assert p["prob"] == max(u["prob"] for u in p["units"])
+        assert abs(p["expected"] - sum(u["prob"] for u in p["units"])) < 0.02
     assert parts["RF"]["total"] == 1
 
 
@@ -112,7 +115,7 @@ def test_station_part_summary_lists_every_door_most_urgent_first():
         us = p["units"]
         assert len(us) == p["total"]
         assert us[0]["part_id"] == p["part_id"]  # 맨 앞 = 표에 보이는 가장 급한 부품
-        assert [(RANK[u["status"]], u["days_left"]) for u in us] == sorted((RANK[u["status"]], u["days_left"]) for u in us)
+        assert [(RANK[u["status"]], -u["prob"]) for u in us] == sorted((RANK[u["status"]], -u["prob"]) for u in us)
     from psd.catalog import SIDES
 
     assert all(u["side"] in SIDES and u["no"] for u in parts["DCU"]["units"])
@@ -125,56 +128,12 @@ def test_station_list_has_part_summary_only_for_stations_in_service():
         assert bool(s["parts"]) == s["in_service"]
 
 
-# ---------- 2026-11-02: 교체 계획(기간별 물량)·기준일·계산 방법 ----------
-
-
-def test_replacement_plan_station_counts_add_up_per_period():
-    for span, n in [("12m", 13), ("3y", 13), ("5y", 6)]:
-        plan = client.get(f"/api/replacement-plan?span={span}").json()
-        assert len(plan["buckets"]) == n
-        for b in plan["buckets"]:
-            assert b["total"] == sum(b["counts"].values()) == sum(s["count"] for s in b["stations"])
-            counts = [s["count"] for s in b["stations"]]
-            assert counts == sorted(counts, reverse=True)
-
-
-def test_replacement_plan_station_rows_break_down_by_part():
-    plan = client.get("/api/replacement-plan?span=3y").json()
-    for b in plan["buckets"]:
-        for s in b["stations"]:
-            assert sum(s["parts"].values()) == s["count"]
-        for code, n in b["counts"].items():
-            assert sum(s["parts"].get(code, 0) for s in b["stations"]) == n
-
-
-def test_replacement_plan_export_matches_the_screen():
-    import io
-
-    import openpyxl
-
-    r = client.get("/api/replacement-plan/export?span=3y")
-    assert r.status_code == 200
-    wb = openpyxl.load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames[:3] == ["부품별", "역별", "역x부품"]
-    plan = client.get("/api/replacement-plan?span=3y").json()
-    total = sum(b["total"] for b in plan["buckets"])
-    last = [c.value for c in wb["부품별"][wb["부품별"].max_row]]
-    assert last[0] == "합계" and last[-2] == total
-    assert last[-1] == sum(plan["recent_failures"].values())  # 마지막 열 = 예비품 참고(지난 1년 고장 교체)
-    assert sum(row[3] for row in wb["역x부품"].iter_rows(min_row=2, values_only=True)) == total
-    assert client.get("/api/replacement-plan/export?span=7y").status_code == 400
-
-
-def test_replacement_plan_rejects_unknown_span():
-    assert client.get("/api/replacement-plan?span=7y").status_code == 400
+# ---------- 기준일 ----------
+# 2026-11-28: 예정일로 센 교체 계획(12개월·3년·5년)은 내년 준비(/api/budget-plan) 하나로 합쳐 없앴다
 
 
 def test_today_is_the_date_statuses_are_computed_for():
     assert client.get("/api/today").json()["today"] == client.get("/api/work-items").json()["today"]
-
-
-def test_work_items_rejects_negative_period():
-    assert client.get("/api/work-items?within_days=-1").status_code == 400
 
 
 def test_recent_replacement_records_are_newest_first_and_capped():
@@ -208,7 +167,7 @@ def test_station_report_pdf_is_a_readable_pdf():
     reader = PdfReader(io.BytesIO(r.content))
     assert len(reader.pages) >= 2  # v3: 소분류가 많아 2~3쪽
     text = reader.pages[0].extract_text()
-    assert "부전역 PSD 부품 교체 현황 보고서" in text
+    assert "부전역 PSD 부품 현황 보고서" in text and "점검·대비 목록" in text and "부품 사용 예상" in text
 
 
 def test_all_stations_report_pdf_has_every_operating_station():
@@ -224,7 +183,7 @@ def test_all_stations_report_pdf_has_every_operating_station():
     text = "".join(page.extract_text() for page in PdfReader(io.BytesIO(r.content)).pages)
     for s in STATIONS:
         if s.in_service:
-            assert f"{s.name}역 PSD 부품 교체 현황 보고서" in text
+            assert f"{s.name}역 PSD 부품 현황 보고서" in text
 
 
 def test_station_report_pdf_not_in_service_or_unknown_station():
@@ -236,7 +195,7 @@ def test_station_report_pdf_not_in_service_or_unknown_station():
 
 
 def test_report_download_for_all_stations_is_a_readable_excel():
-    """2026-11-02 다시 짠 보고서: 요약(주문 수량) · 교체 작업(문 묶음) · 역별 주문 · 전체 부품."""
+    """2026-11-28 보고서: 요약(내년 사용 예상) · 점검·대비(높음·보통 문 묶음) · 역별 사용 예상 · 전체 부품."""
     import io
 
     import openpyxl
@@ -248,23 +207,23 @@ def test_report_download_for_all_stations_is_a_readable_excel():
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("application/vnd.openxmlformats")
     wb = openpyxl.load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["요약", "교체 작업", "역별 주문", "전체 부품"]
+    assert wb.sheetnames == ["요약", "점검·대비", "역별 사용 예상", "전체 부품"]
 
     parts = pd.read_excel(io.BytesIO(r.content), sheet_name="전체 부품")
-    assert list(parts.columns) == ["역", "선로", "문", "장애부위", "상태", "다음 교체일", "80% 범위 시작", "80% 범위 끝", "남은 일수", "남은 기간", "교체주기(년)", "마지막 교체일", "기준"]
+    assert list(parts.columns) == ["역", "선로", "문", "부품", "상태", "6개월 고장 가능성", "지금 나이(년)", "평균 수명(년)",
+                                   "참고: 평균 수명으로 센 교체 시점", "마지막 교체일", "기준"]
     assert parts["역"].nunique() == len([s for s in STATIONS if s.in_service])  # 개통 전 역(북울산)은 부품이 없다
-    assert set(parts["상태"]) <= {"교체 임박", "주의", "안전", "확인 필요"}  # 코드값이 아니라 화면과 같은 이름
-    assert pd.api.types.is_datetime64_any_dtype(parts["다음 교체일"])  # 문자열이 아니라 엑셀 날짜형
+    assert set(parts["상태"]) <= {"높음", "보통", "낮음", "기록 부족"}  # 코드값이 아니라 화면과 같은 이름
+    assert parts["6개월 고장 가능성"].between(0, 1).all()
 
-    work = pd.read_excel(io.BytesIO(r.content), sheet_name="교체 작업")
-    soon = parts[parts["상태"] != "안전"]
-    assert work["수량"].sum() == len(soon) + ((parts["상태"] == "안전") & (parts["남은 일수"] <= 365)).sum()
+    work = pd.read_excel(io.BytesIO(r.content), sheet_name="점검·대비")
+    assert work["수량"].sum() == parts["상태"].isin(["높음", "보통"]).sum()
 
-    # 요약의 주문 수량 합계 = 현황 화면 교체 예정(1년 안) 부품 수
+    # 요약의 사용 예상 합계 = 화면 "내년 준비"의 전체 합계(반올림)
     summary = wb["요약"]
     total_row = next(row for row in summary.iter_rows(values_only=True) if row[0] == "합계")
-    home = client.get("/api/work-items?within_days=365").json()
-    assert total_row[3] == sum(x["count"] for x in home["items"] if x["days_left"] <= 365 and x["status"] != "확인_필요")
+    budget = client.get("/api/budget-plan").json()["totals"]["전체"]["next"]
+    assert abs(total_row[3] - (budget["full"]["mean"] + budget["partial"]["mean"])) <= 15  # 부품별 반올림·사전조치 몫 차이
 
 
 def test_report_download_for_one_station_is_scoped_to_that_station():
@@ -275,11 +234,11 @@ def test_report_download_for_one_station_is_scoped_to_that_station():
 
     r = client.get("/api/report?station_id=13")
     assert r.status_code == 200
-    assert openpyxl.load_workbook(io.BytesIO(r.content)).sheetnames == ["요약", "교체 작업", "전체 부품"]  # 역 하나면 역별 주문 없음
+    assert openpyxl.load_workbook(io.BytesIO(r.content)).sheetnames == ["요약", "점검·대비", "전체 부품"]  # 역 하나면 역별 시트 없음
     assert set(pd.read_excel(io.BytesIO(r.content), sheet_name="전체 부품")["역"]) == {"오시리아"}
-    work = pd.read_excel(io.BytesIO(r.content), sheet_name="교체 작업")
+    work = pd.read_excel(io.BytesIO(r.content), sheet_name="점검·대비")
     detail = client.get("/api/stations/13").json()["parts"]
-    urgent = [u for p in detail.values() for u in p["units"] if u["status"] != "초록" or u["days_left"] <= 365]
+    urgent = [u for p in detail.values() for u in p["units"] if u["status"] in ("빨강", "노랑")]
     assert work["수량"].sum() == len(urgent)
 
 
@@ -411,14 +370,6 @@ def test_sync_records_who_uploaded():
         s.close()
 
 
-def test_replacement_plan_reports_last_year_failures_for_spare_parts():
-    plan = client.get("/api/replacement-plan?span=12m").json()
-    from psd.catalog import PART_TYPES
-
-    assert set(plan["recent_failures"]) == {p["code"] for p in PART_TYPES}
-    assert all(n >= 0 for n in plan["recent_failures"].values())
-
-
 def test_station_detail_shows_psd_install_date_separately():
     from psd.calibrate import PSD_START
 
@@ -525,7 +476,7 @@ def test_budget_plan_vendors_add_up_and_export_has_a_sheet_per_scope():
 
 
 def test_status_settings_change_thresholds_and_manual_cycle_then_clear():
-    """교체 기준(2026-11-28): 장애부위 기준·수동 주기를 바꾸면 상태·예정일이 바뀌고, 지우면 자동으로 돌아온다.
+    """상태 기준(2026-11-28): 부품 기준(%)·수동 수명을 바꾸면 상태·가능성이 바뀌고, 지우면 자동으로 돌아온다.
     개발 DB를 건드리므로 끝에 반드시 지운다."""
     import psd.api as api_mod
 
@@ -537,15 +488,9 @@ def test_status_settings_change_thresholds_and_manual_cycle_then_clear():
         before = client.get("/api/status-settings").json()
         row0 = next(p for p in before["parts"] if p["code"] == code)
         assert row0["setting"] is None and row0["manual_years"] is None
-        assert client.post("/api/status-settings", json={"part_type_code": code, "red_months": 6, "yellow_months": 3}).status_code == 400
+        assert client.post("/api/status-settings", json={"part_type_code": code, "high_pct": 10, "mid_pct": 20}).status_code == 400
         assert client.post("/api/status-settings", json={"part_type_code": "*", "manual_years": 3}).status_code == 400
 
-        r = client.post("/api/status-settings", json={"part_type_code": code, "red_months": 1, "manual_years": 2.5, "updated_by": "테스트",
-                                                      "reason": "test"})
-        assert r.status_code == 200 and retrains == ["manual"]
-        row = next(p for p in client.get("/api/status-settings").json()["parts"] if p["code"] == code)
-        assert (row["manual_years"], row["red_days"], row["setting"]["updated_by"]) == (2.5, 30, "테스트")
-        assert row["learned_min"] == row0["learned_min"]  # 학습값은 그대로 보인다
         from sqlalchemy import select
 
         from psd.db import get_session
@@ -553,14 +498,24 @@ def test_status_settings_change_thresholds_and_manual_cycle_then_clear():
 
         with get_session() as s:
             pid = s.scalar(select(Part.id).where(Part.part_type_code == code).limit(1))
+        d0 = client.get(f"/api/parts/{pid}").json()
+
+        r = client.post("/api/status-settings", json={"part_type_code": code, "high_pct": 2, "mid_pct": 1, "manual_years": 2.5,
+                                                      "updated_by": "테스트", "reason": "test"})
+        assert r.status_code == 200 and retrains == ["manual"]
+        row = next(p for p in client.get("/api/status-settings").json()["parts"] if p["code"] == code)
+        assert (row["manual_years"], row["high_prob"], row["mid_prob"], row["setting"]["updated_by"]) == (2.5, 0.02, 0.01, "테스트")
+        assert row["learned_min"] == row0["learned_min"]  # 배운 값은 그대로 보인다
         d = client.get(f"/api/parts/{pid}").json()
-        assert d["cycle_years"] == 2.5 and d["calibration"]["manual_years"] == 2.5 and d["calibration"]["red_days"] == 30
-        assert d["status"] == ("빨강" if d["days_left"] <= 30 else "노랑" if d["days_left"] <= before["default"]["yellow_days"] else "초록")
+        assert d["cycle_years"] == 2.5 and d["calibration"]["manual_years"] == 2.5 and d["calibration"]["high_prob"] == 0.02
+        assert d["prob"] > d0["prob"]  # 수명을 짧게 잡으면 같은 나이에서 가능성이 오른다
+        assert d["status"] == ("빨강" if d["prob"] >= 0.02 else "노랑" if d["prob"] >= 0.01 else "초록")
 
         assert client.post("/api/status-settings", json={"part_type_code": code}).json()["cleared"] is True
-        assert retrains == ["manual", "manual"]  # 수동 주기를 지웠으니 다시 학습
+        assert retrains == ["manual", "manual"]  # 수동 수명을 지웠으니 다시 학습
         row = next(p for p in client.get("/api/status-settings").json()["parts"] if p["code"] == code)
-        assert row["setting"] is None and row["manual_years"] is None and row["red_days"] == before["default"]["red_days"]
+        assert row["setting"] is None and row["manual_years"] is None and row["high_prob"] == before["default"]["high_prob"]
+        assert client.get(f"/api/parts/{pid}").json()["prob"] == d0["prob"]
     finally:
         client.post("/api/status-settings", json={"part_type_code": code})
         api_mod._auto_retrain = real

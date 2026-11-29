@@ -40,23 +40,26 @@ MAX_EVENTS = 40  # 한 부품이 남은 기간에 겪는 고장 수 상한(무�
 
 @dataclass
 class SimResult:
-    """counts[s, w, g, a]: s번째 시뮬레이션, 기간 w(0 = 출발~올해 말, 1 = 내년), 묶음 g, 조치 a의 고장 건수."""
+    """counts[s, k, g, a]: s번째 시뮬레이션, 구간 k(edges[k] ~ edges[k+1]), 묶음 g, 조치 a의 고장 건수."""
     counts: np.ndarray
-    unit_mean: np.ndarray  # [u, w, a] 부품마다 평균 건수(역별 표용)
+    unit_mean: np.ndarray  # [u, k, a] 부품마다 평균 건수(역별 표용)
 
 
 def simulate(age: np.ndarray, eta: np.ndarray, beta: np.ndarray, sigma: np.ndarray, cell: np.ndarray,
-             group: np.ndarray, n_groups: int, mix: np.ndarray, factor: np.ndarray, t0: float, t1: float,
+             group: np.ndarray, n_groups: int, mix: np.ndarray, factor: np.ndarray, edges,
              n_sims: int = N_SIMS, seed: int = SEED) -> SimResult:
-    """부품 U개를 [0, t1]년 동안 굴린다. 기간 0 = [0, t0), 기간 1 = [t0, t1].
+    """부품 U개를 [0, edges[-1]]년 동안 굴려 구간(edges, 년, 오름차순, 0부터)마다 센다.
+    예측은 [0, 올해 말, 내년 1월 말, ..., 내년 12월 말] — 구간 0 = 올해 남은 기간, 1~12 = 내년 달별.
 
     age, eta(와이블 척도, 년), beta: 부품마다. sigma: 부품마다 척도 흔들림(로그 표준편차), cell: 함께 흔들릴 묶음 번호(역 × 소분류).
     group: 부품마다 결과 묶음 번호(소분류 × 업체 ...). mix[u, a]: 고장 나면 조치 a일 확률(행 합 1). factor[a]: 조치 뒤 남는 나이 비율.
     """
     rng = np.random.default_rng(seed)
+    edges = np.asarray(edges, dtype=float)
+    K, t1 = len(edges) - 1, float(edges[-1])
     U, A = len(age), mix.shape[1]
-    counts = np.zeros((n_sims, 2, n_groups, A))
-    unit_sum = np.zeros((U, 2, A))
+    counts = np.zeros((n_sims, K, n_groups, A))
+    unit_sum = np.zeros((U, K, A))
     if U == 0:
         return SimResult(counts, unit_sum)
     n_cells = int(cell.max()) + 1
@@ -85,7 +88,7 @@ def simulate(age: np.ndarray, eta: np.ndarray, beta: np.ndarray, sigma: np.ndarr
             if not len(hit):
                 continue
             act = (rng.random(len(hit))[:, None] > cum_mix[hit]).sum(axis=1)  # 누적 확률로 조치 고르기
-            w = (t[hit] >= t0).astype(int)
+            w = np.clip(np.searchsorted(edges, t[hit], side="right") - 1, 0, K - 1)
             np.add.at(counts[s], (w, group[hit], act), 1)
             np.add.at(unit_sum, (hit, w, act), 1)
             a[hit] = (a[hit] + dt[~done]) * factor[act]
@@ -130,6 +133,9 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
         raise ValueError(f"{year}년은 이미 기록이 있는 해입니다 — 내년 이후 해만 예측합니다")
     t0 = (y0 - start).days / 365.25
     t1 = ((y1 - start).days + 1) / 365.25
+    # 구간: 0 = 올해 남은 기간, 1~12 = 내년 달별
+    edges = [0.0, t0, *[(date(year, m, 1) - start).days / 365.25 for m in range(2, 13)], t1]
+    month_len = np.diff(edges[1:])  # 내년 달마다 길이(년)
 
     codes = [p["code"] for p in PART_TYPES]
     by_part: dict[tuple, list] = {}
@@ -172,7 +178,7 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
     mix = np.array([[(fail_mix[u[2]] or overall)[k] for k in actions] for u in U], dtype=float).reshape(len(U), len(actions))
     mix = mix / np.maximum(mix.sum(axis=1, keepdims=True), 1e-12)
     arr = lambda i, t=float: np.array([u[i] for u in U], dtype=t)  # noqa: E731
-    res = simulate(arr(3), arr(4), arr(5), arr(6), arr(7, int), arr(8, int), len(g_index), mix, factor, t0, t1, n_sims=n_sims)
+    res = simulate(arr(3), arr(4), arr(5), arr(6), arr(7, int), arr(8, int), len(g_index), mix, factor, edges, n_sims=n_sims)
 
     # 사전조치 교체: 지난 1년 비율 × 기간 길이(년), 포아송으로 흔든다
     rng = np.random.default_rng(SEED + 1)
@@ -182,19 +188,25 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
         g = g_index[(code, vendor)]
         for k, n in cnt.items():
             prev[:, 0, g, a_index[k]] += rng.poisson(n * t0, n_sims)
-            prev[:, 1, g, a_index[k]] += rng.poisson(n * (t1 - t0), n_sims)
-    total = res.counts + prev
+            for m, ln in enumerate(month_len, start=1):
+                prev[:, m, g, a_index[k]] += rng.poisson(n * ln, n_sims)
+    # 구간 0 = 올해 남은 기간, 1 = 내년 전체(달별 합). 달별은 따로 monthly
+    total_k = res.counts + prev
+    total = np.stack([total_k[:, 0], total_k[:, 1:].sum(axis=1)], axis=1)
+    fail2 = np.stack([res.counts[:, 0], res.counts[:, 1:].sum(axis=1)], axis=1)
     use = [a_index[k] for k in USES]
 
     def block(sel_groups: list[int]) -> dict:
         """묶음들을 더한 시뮬레이션 → 조치별 요약. 내년(next), 올해 남은 기간(rest)."""
         out = {}
-        for key, src in (("next", total[:, 1]), ("rest", total[:, 0]), ("next_fail", res.counts[:, 1])):
+        for key, src in (("next", total[:, 1]), ("rest", total[:, 0]), ("next_fail", fail2[:, 1])):
             sub = src[:, sel_groups, :].sum(axis=1)
             out[key] = {k: summarize(sub[:, a_index[k]]) for k in USES}
             out[key]["uses"] = summarize(sub[:, use].sum(axis=1))
             if key == "next_fail":
                 out[key]["failures"] = summarize(sub.sum(axis=1))
+        # 내년 달별 부품 사용 평균(언제 몰리나)
+        out["monthly"] = [round(float(total_k[:, m][:, sel_groups][:, :, use].sum(axis=(1, 2)).mean()), 1) for m in range(1, 13)]
         return out
 
     def actual_of(y: int, sel: list[tuple[str, str]]) -> dict:
@@ -228,7 +240,7 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
     # 역 × 소분류 평균(엑셀 '역별' 시트) — 부품 평균을 더한 값
     station_rows: dict[tuple[int, str], np.ndarray] = {}
     for u, row in zip(U, res.unit_mean):
-        station_rows[(u[1], u[2])] = station_rows.get((u[1], u[2]), 0) + row[1]
+        station_rows[(u[1], u[2])] = station_rows.get((u[1], u[2]), 0) + row[1:].sum(axis=0)
     for (sid, code), cnt in prev_rate.items():
         extra = np.zeros(len(actions))
         for k, n in cnt.items():

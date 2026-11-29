@@ -5,3 +5,6 @@ os.environ.setdefault("PSD_AUTO_RETRAIN", "0")
 
 # 연동 파일 감시 스레드를 켜지 않는다(TestClient를 with로 써도). 감시는 tests/test_link.py가 직접 돌려 본다
 os.environ.setdefault("PSD_LINK_WATCH", "0")
+
+# 서버 시작 때 미리 계산하는 스레드도 켜지 않는다(테스트는 화면 첫 요청에서 계산)
+os.environ.setdefault("PSD_WARMUP", "0")

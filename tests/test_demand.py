@@ -12,7 +12,7 @@ FACTOR = np.array([0.0, 0.5, 1.0])
 def _run(n, age=0.0, eta=2.0, beta=1.0, mix=(1.0, 0.0, 0.0), group=None, t0=0.0, t1=1.0, sigma=0.0, n_sims=200, seed=1):
     group = np.zeros(n, dtype=int) if group is None else np.asarray(group)
     return simulate(np.full(n, age, dtype=float), np.full(n, eta), np.full(n, beta), np.full(n, sigma), np.zeros(n, dtype=int),
-                    group, int(group.max()) + 1, np.tile(mix, (n, 1)), FACTOR, t0, t1, n_sims=n_sims, seed=seed)
+                    group, int(group.max()) + 1, np.tile(mix, (n, 1)), FACTOR, [0.0, t0, t1], n_sims=n_sims, seed=seed)
 
 
 def test_exponential_life_gives_horizon_over_mean():
@@ -64,3 +64,16 @@ def test_summarize_gives_mean_and_80pct_range():
     s = summarize(np.arange(101))
     assert s == {"mean": 50.0, "lo": 10, "hi": 90}
     assert summarize(np.zeros(5)) == {"mean": 0.0, "lo": 0, "hi": 0}
+
+
+def test_monthly_bins_add_up_to_the_year():
+    """구간을 달로 나눠도 합은 한 해와 같다(같은 시드)."""
+    edges = [0.0, *np.linspace(0.25, 1.25, 13)]
+    n = 800
+    g = np.zeros(n, dtype=int)
+    args = (np.zeros(n), np.full(n, 2.0), np.full(n, 1.0), np.zeros(n), np.zeros(n, dtype=int), g, 1, np.tile((1.0, 0.0, 0.0), (n, 1)), FACTOR)
+    monthly = simulate(*args, edges, n_sims=100, seed=3).counts
+    yearly = simulate(*args, [0.0, 0.25, 1.25], n_sims=100, seed=3).counts
+    assert monthly.shape[1] == 13 and monthly[:, 1:].sum() == yearly[:, 1].sum()
+    per_month = monthly[:, 1:].sum(axis=(0, 2, 3)) / 100
+    assert per_month.min() > 0.6 * per_month.mean()  # 지수 수명이면 달마다 고르게

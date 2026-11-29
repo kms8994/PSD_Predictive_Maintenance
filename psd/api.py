@@ -33,7 +33,7 @@ from psd.cycle import (
     reference_climate,
 )
 from psd import link
-from psd.db import engine, get_session
+from psd.db import SessionLocal, engine, get_session
 from psd.excel_io import (
     REASON_CODE_TO_LABEL,
     ExcelFormatError,
@@ -48,14 +48,13 @@ from psd.models import CycleResult, Door, Part, ReplacementPart, ReplacementReco
 from psd.repeat import REPEAT_MIN_FAILURES, REPEAT_P_MAX, REPEAT_WINDOW_YEARS, DoorRepeat, find_repeat_doors, window_start
 from psd.status import (
     RANK,
-    _joined_parts,
     UnitStatus,
     all_unit_statuses,
     counts,
-    judge_status,
-    next_due_date,
+    part_ages,
     station_unit_statuses,
     to_unit_status,
+    urgency,
     worst,
 )
 from psd.stations import LINE_NAME, STATION_BY_ID, STATION_ID_BY_NAME, environment
@@ -77,6 +76,11 @@ async def _lifespan(_app):
         link.log.exception("날씨 설정 표를 만들지 못했습니다")
     if os.environ.get("PSD_LINK_WATCH", "1") != "0":
         _link_watcher.start()
+    if os.environ.get("PSD_WARMUP", "1") != "0":
+        # 첫 화면이 20초쯤 걸렸다(수명 보정 + 내년 예측 시뮬레이션 + 달별 비율을 처음 계산) — 켜지자마자 뒤에서 미리 계산해 둔다
+        import threading
+
+        threading.Thread(target=_warm_up, name="psd-warmup", daemon=True).start()
     yield
     _link_watcher.stop()
 
@@ -167,8 +171,8 @@ def _cal_dict(cal: Calibrated | None) -> dict | None:
         # 담당자 기준(2026-11-28): 수동 주기를 두면 years가 그 값, learned_years가 학습값
         "manual_years": cal.manual_years,
         "learned_years": round(cal.learned_years, 2) if not math.isnan(cal.learned_years) else None,
-        "red_days": cal.red_days,
-        "yellow_days": cal.yellow_days,
+        "high_prob": cal.high_prob,
+        "mid_prob": cal.mid_prob,
     }
 
 
@@ -194,6 +198,9 @@ def _unit_dict(u: UnitStatus) -> dict:
         "due_hi": u.due_hi,
         "days_left": u.days_left,
         "status": u.status,
+        "prob": u.prob,  # 앞으로 6개월 안 고장 가능성(상태의 기준, psd/status.py)
+        "age": u.age,
+        "known": u.known,
     }
 
 
@@ -247,6 +254,8 @@ def _part_summary(units: list[UnitStatus], doors: dict[int, Door] | None = None)
         w = worst(us)
         out[code] = {
             "status": w.status,
+            "prob": w.prob,  # 가장 높은 6개월 고장 가능성
+            "expected": round(sum(u.prob for u in us), 2),  # 앞으로 6개월 예상 고장 수(가능성 합)
             "due": w.due,
             "days_left": w.days_left,
             "part_id": w.part_id,
@@ -260,10 +269,11 @@ def _part_summary(units: list[UnitStatus], doors: dict[int, Door] | None = None)
                     "side": doors[u.door_id].side if u.door_id else None,
                     "no": f"{doors[u.door_id].car}-{doors[u.door_id].position}" if u.door_id else None,
                     "status": u.status,
+                    "prob": u.prob,
                     "due": u.due,
                     "days_left": u.days_left,
                 }
-                for u in sorted(us, key=lambda u: (RANK[u.status], u.days_left, u.door_id or 0))
+                for u in sorted(us, key=lambda u: (*urgency(u), u.door_id or 0))
             ]
     return out
 
@@ -287,7 +297,7 @@ def list_stations(db: Session = Depends(get_db)):
         c = counts(units)
         for k in totals:
             totals[k] += c[k]
-        soonest = min(units, key=lambda u: u.days_left) if units else None
+        top = worst(units) if units else None
         rows.append(
             {
                 "id": s.id,
@@ -300,12 +310,15 @@ def list_stations(db: Session = Depends(get_db)):
                 "vendor": STATION_BY_ID[s.id].vendor if s.id in STATION_BY_ID else "",  # 유지보수 업체(역 목록 파일)
                 "counts": c,
                 "repeat_doors": repeat_by_station.get(s.id, 0),  # 반복 고장 의심 문 수(psd/repeat.py) — 노선도·역 목록 표시용
-                # 역 목록에서 "다음 교체가 언제인지"를 보여 주려고 — 개통 전 역은 부품이 없어 None
+                # 역 목록에서 "이 역에서 가장 챙길 것"을 보여 주려고 — 개통 전 역은 부품이 없어 None
                 "next": {
-                    "due": soonest.due,
-                    "days_left": soonest.days_left,
-                    "part_type_code": soonest.part_type_code,
-                } if soonest else None,
+                    "status": top.status,
+                    "prob": top.prob,
+                    "due": top.due,
+                    "days_left": top.days_left,
+                    "part_type_code": top.part_type_code,
+                } if top else None,
+                "expected": round(sum(u.prob for u in units), 1),  # 앞으로 6개월 예상 고장 수
                 "parts": _part_summary(units),
             }
         )
@@ -318,29 +331,25 @@ def list_stations(db: Session = Depends(get_db)):
 
 
 @app.get("/api/work-items")
-def work_items(within_days: int = 730, db: Session = Depends(get_db)):
-    """관리자가 챙길 교체 대상을 역 x 부품 종류 x 예정일로 묶어 급한 순서로 돌려준다.
+def work_items(db: Session = Depends(get_db)):
+    """챙길 목록: 고장 가능성이 높음·보통인 부품(과 기록 부족)을 역 x 부품 x 상태로 묶어 급한 순서로.
 
-    같은 날 개통한 역의 같은 부품은 문 32개가 같은 날 예정일을 맞기 때문에, 부품 하나씩
-    늘어놓으면 똑같은 줄이 수백 개 나온다. 실제로도 한 역의 같은 부품은 한 번에 교체하므로
-    묶어서 보여 준다. 초록이 아닌 부품(위험·확인 필요·주의)은 기간과 상관없이 항상 넣는다.
+    2026-11-28: 예전엔 예정일로 묶었는데(같은 날 개통한 역의 같은 부품 32개가 같은 예정일), 고장 나야 교체하는 현장에선 예정일이
+    할 일이 되지 않아 앞으로 6개월 고장 가능성(psd/status.py)으로 바꿨다. 묶음마다 가장 높은 가능성과 예상 고장 수(가능성 합)를 준다.
     """
-    if within_days < 0:
-        raise HTTPException(400, "within_days는 0 이상이어야 함")
     stations = {s.id: s.name for s in db.execute(select(Station)).scalars()}
     door_labels = {d.id: d.label for d in db.execute(select(Door)).scalars()}
 
-    groups: dict[tuple[int, str, date, str], list[UnitStatus]] = {}
-    soonest: UnitStatus | None = None
+    rep_doors = {r.door_id for r in _repeat_map(db).values() if r.flagged}
+    groups: dict[tuple[int, str, str], list[UnitStatus]] = {}
     for u in all_unit_statuses(db):
-        if soonest is None or u.days_left < soonest.days_left:
-            soonest = u
-        if u.status == "초록" and u.days_left > within_days:
+        if u.status == "초록":
             continue
-        groups.setdefault((u.station_id, u.part_type_code, u.due, u.status), []).append(u)
+        groups.setdefault((u.station_id, u.part_type_code, u.status), []).append(u)
 
     items = []
-    for (station_id, code, due, status), units in groups.items():
+    for (station_id, code, status), units in groups.items():
+        units.sort(key=urgency)
         first = units[0]
         items.append(
             {
@@ -348,32 +357,21 @@ def work_items(within_days: int = 730, db: Session = Depends(get_db)):
                 "station_name": stations[station_id],
                 "part_type_code": code,
                 "part_name": NAME_BY_CODE[code],
-                "due": due,
-                "due_lo": first.due_lo,
-                "due_hi": first.due_hi,
-                "days_left": first.days_left,
                 "status": status,
+                "prob": first.prob,  # 묶음에서 가장 높은 가능성
+                "expected": round(sum(u.prob for u in units), 2),
                 "count": len(units),
+                "due": first.due,  # 참고(부품 상세)
                 # 1개뿐이면 화면이 바로 그 부품 상세로 갈 수 있게 id와 위치를 같이 준다
                 "part_id": first.part_id if len(units) == 1 else None,
                 "location": (door_labels[first.door_id] if first.door_id else STATION_WIDE)
                 if len(units) == 1 else None,
+                "doors": [door_labels[u.door_id] for u in units if u.door_id][:40],
+                "repeat": sum(1 for u in units if u.door_id in rep_doors),  # 그중 반복 고장 의심 문 수
             }
         )
-    items.sort(key=lambda x: (RANK[x["status"]], x["days_left"], x["station_id"], x["part_type_code"]))
-
-    return {
-        "today": date.today(),
-        "within_days": within_days,
-        "items": items,
-        "part_count": sum(x["count"] for x in items),
-        "soonest": {
-            "station_name": stations[soonest.station_id],
-            "part_name": NAME_BY_CODE[soonest.part_type_code],
-            "due": soonest.due,
-            "days_left": soonest.days_left,
-        } if soonest else None,
-    }
+    items.sort(key=lambda x: (RANK[x["status"]], -x["prob"], x["station_id"], x["part_type_code"]))
+    return {"today": date.today(), "items": items, "part_count": sum(x["count"] for x in items)}
 
 
 @app.get("/api/replacement-records")
@@ -507,6 +505,17 @@ def _ensure_weather_table() -> None:
     StatusSetting.__table__.create(engine, checkfirst=True)  # 교체임박 기준(2026-11-28)도 같이
 
 
+def _warm_up() -> None:
+    """서버가 켜질 때 한 번: 상태(수명 보정·나이)와 내년 예측을 캐시에 채운다. 실패해도 화면은 그때 다시 계산한다."""
+    try:
+        with SessionLocal() as db:
+            all_unit_statuses(db)
+            _budget(db, None)
+            _month_weights(db)
+    except Exception:
+        link.log.exception("미리 계산하지 못했습니다(화면을 열 때 계산합니다)")
+
+
 class WeatherSettingIn(BaseModel):
     part_type_code: str
     bundle: str
@@ -574,26 +583,22 @@ def set_weather_setting(body: WeatherSettingIn, background: BackgroundTasks, db:
     return {"ok": True, "part_type_code": body.part_type_code, "bundle": body.bundle, "enabled": body.enabled}
 
 
-# ---------- 교체임박 기준·수동 주기 (2026-11-28, psd/models.py StatusSetting) ----------
-# 코레일 담당자: "교체임박 기준을 적을 수 있게, 학습된 값이 너무 아니다 싶으면 고칠 수 있게". 개월로 받아 일로 저장한다
-# (6개월 = 182일, 12개월 = 365일 — 예전 고정값과 같게 365/12를 곱해 버림).
+# ---------- 상태 기준·수동 주기 (2026-11-28, psd/models.py StatusSetting) ----------
+# 코레일 담당자: "교체임박 기준을 적을 수 있게, 학습된 값이 너무 아니다 싶으면 고칠 수 있게".
+# 상태 = 앞으로 6개월 안 고장 가능성(psd/status.py). 기준은 %로 받아 0~1로 저장한다.
 
 class StatusSettingIn(BaseModel):
-    part_type_code: str = Field(max_length=20)  # "*" = 모든 장애부위 기본
-    red_months: int | None = Field(default=None, ge=1, le=24)
-    yellow_months: int | None = Field(default=None, ge=1, le=36)
+    part_type_code: str = Field(max_length=20)  # "*" = 모든 부품 기본
+    high_pct: int | None = Field(default=None, ge=1, le=99)  # 이 % 이상이면 높음
+    mid_pct: int | None = Field(default=None, ge=1, le=99)  # 이 % 이상이면 보통
     manual_years: float | None = Field(default=None, ge=0.5, le=MAX_YEARS)
     updated_by: str | None = Field(default=None, max_length=50)
     reason: str | None = Field(default=None, max_length=200)
 
 
-def _months_to_days(m: int | None) -> int | None:
-    return None if m is None else int(m * 365 / 12)
-
-
 @app.get("/api/status-settings")
 def status_settings(db: Session = Depends(get_db)):
-    """장애부위마다 지금 쓰는 교체임박·주의 기준(일), 수동 주기, 학습한 주기(역 사이 범위), 바꾼 사람·때·이유."""
+    """부품마다 지금 쓰는 높음·보통 기준(0~1), 수동 주기, 학습한 주기(역 사이 범위), 상태별 개수, 바꾼 사람·때·이유."""
     from psd.calibrate import ALL_PARTS, DEFAULT_RULE, status_rules
     from psd.models import StatusSetting
 
@@ -604,7 +609,10 @@ def status_settings(db: Session = Depends(get_db)):
     except Exception:
         db.rollback()
         rows = {}
-    who = lambda r: {"red_days": r.red_days, "yellow_days": r.yellow_days, "manual_years": r.manual_years,  # noqa: E731
+    by_code: dict[str, list[UnitStatus]] = {}
+    for u in all_unit_statuses(db):
+        by_code.setdefault(u.part_type_code, []).append(u)
+    who = lambda r: {"high_prob": r.high_prob, "mid_prob": r.mid_prob, "manual_years": r.manual_years,  # noqa: E731
                      "updated_by": r.updated_by, "reason": r.reason, "updated_at": r.updated_at} if r else None
     parts = []
     for p in PART_TYPES:
@@ -614,27 +622,31 @@ def status_settings(db: Session = Depends(get_db)):
         learned = [c.learned_years for c in cs]
         parts.append({"code": p["code"], "name": p["name"], "group": p["group"].replace(" 장애", ""), "unit": p["unit"],
                       "learned_min": round(min(learned), 2), "learned_max": round(max(learned), 2),
-                      "failures": sum(c.failures for c in cs), **rules.get(p["code"], rules[ALL_PARTS]), "setting": who(rows.get(p["code"]))})
-    return {"default": {**rules[ALL_PARTS], "setting": who(rows.get(ALL_PARTS))}, "builtin": DEFAULT_RULE, "parts": parts}
+                      "failures": cs[0].type_failures, "counts": counts(by_code.get(p["code"], [])),
+                      **rules.get(p["code"], rules[ALL_PARTS]), "setting": who(rows.get(p["code"]))})
+    from psd.status import MIN_KNOWN_FAILURES
+
+    return {"default": {**rules[ALL_PARTS], "setting": who(rows.get(ALL_PARTS))}, "builtin": DEFAULT_RULE,
+            "min_known_failures": MIN_KNOWN_FAILURES, "parts": parts}
 
 
 @app.post("/api/status-settings")
 def set_status_setting(body: StatusSettingIn, background: BackgroundTasks, db: Session = Depends(get_db)):
-    """교체임박·주의 기준(개월)과 수동 주기(년)를 정한다. 모두 비우면 그 줄을 지워 자동(기본·학습값)으로 되돌린다.
-    수동 주기를 바꾸면 예정일이 바뀌므로 AI 위험도 모델도 기록이 바뀐 것처럼 다시 학습한다."""
+    """높음·보통 기준(%)과 수동 주기(년)를 정한다. 모두 비우면 그 줄을 지워 자동(기본·학습값)으로 되돌린다.
+    수동 주기를 바꾸면 예정일·가능성이 바뀌므로 AI 위험도 모델도 기록이 바뀐 것처럼 다시 학습한다."""
     from psd.calibrate import ALL_PARTS
     from psd.models import StatusSetting
 
     code = body.part_type_code
     if code != ALL_PARTS and code not in NAME_BY_CODE:
-        raise HTTPException(400, "모르는 장애부위입니다")
+        raise HTTPException(400, "모르는 부품입니다")
     if code == ALL_PARTS and body.manual_years is not None:
-        raise HTTPException(400, "수동 주기는 장애부위마다 정합니다(장애부위마다 수명이 달라서)")
-    if body.red_months is not None and body.yellow_months is not None and body.yellow_months <= body.red_months:
-        raise HTTPException(400, "주의 기준은 교체 임박 기준보다 길어야 합니다")
+        raise HTTPException(400, "수동 주기는 부품마다 정합니다(부품마다 수명이 달라서)")
+    if body.high_pct is not None and body.mid_pct is not None and body.mid_pct >= body.high_pct:
+        raise HTTPException(400, "보통 기준은 높음 기준보다 낮아야 합니다")
     _ensure_weather_table()
     row = db.execute(select(StatusSetting).where(StatusSetting.part_type_code == code)).scalar_one_or_none()
-    empty = body.red_months is None and body.yellow_months is None and body.manual_years is None
+    empty = body.high_pct is None and body.mid_pct is None and body.manual_years is None
     old_manual = row.manual_years if row is not None else None
     if empty:
         if row is not None:
@@ -643,13 +655,14 @@ def set_status_setting(body: StatusSettingIn, background: BackgroundTasks, db: S
         if row is None:
             row = StatusSetting(part_type_code=code)
             db.add(row)
-        row.red_days, row.yellow_days = _months_to_days(body.red_months), _months_to_days(body.yellow_months)
+        row.high_prob = body.high_pct / 100 if body.high_pct is not None else None
+        row.mid_prob = body.mid_pct / 100 if body.mid_pct is not None else None
         row.manual_years = round(body.manual_years, 2) if body.manual_years is not None else None
         row.updated_at = datetime.now().replace(microsecond=0)
         row.updated_by = (body.updated_by or "").strip() or None
         row.reason = (body.reason or "").strip() or None
     db.commit()
-    if old_manual != body.manual_years:  # 예정일이 바뀌는 건 수동 주기뿐 — 기준(개월)만 바꾸면 모델은 그대로
+    if old_manual != body.manual_years:  # 수명이 바뀌는 건 수동 주기뿐 — 기준(%)만 바꾸면 모델은 그대로
         _auto_retrain(background, "manual")
     return {"ok": True, "part_type_code": code, "cleared": empty}
 
@@ -800,6 +813,7 @@ def get_station(station_id: int, db: Session = Depends(get_db)):
                 "label": d.label,
                 "no": f"{d.car}-{d.position}",
                 "worst_status": w.status,
+                "worst_prob": w.prob,
                 "worst_days_left": w.days_left,
                 "repeat": repeat[d.id].flagged,  # 반복 고장 의심(psd/repeat.py)
             }
@@ -842,7 +856,8 @@ def get_door(door_id: int, db: Session = Depends(get_db)):
     station = db.get(Station, door.station_id)
     parts = db.execute(select(Part).where(Part.door_id == door_id)).scalars().all()
     cal = calibration_map(db, station_id=door.station_id)
-    units = [to_unit_status(p, _part_cycle(p, db), cal=cal.get((p.station_id, p.part_type_code))) for p in parts]
+    ages = part_ages(db)
+    units = [to_unit_status(p, _part_cycle(p, db), cal=cal.get((p.station_id, p.part_type_code)), age=ages.get(p.id)) for p in parts]
     units.sort(key=lambda u: list(NAME_BY_CODE).index(u.part_type_code) if u.part_type_code in NAME_BY_CODE else 0)
     return {
         "door": {
@@ -872,7 +887,7 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "부품 없음")
     cycle = _part_cycle(part, db)
     cal = calibration_map(db, station_id=part.station_id).get((part.station_id, part.part_type_code))
-    unit = to_unit_status(part, cycle, cal=cal)
+    unit = to_unit_status(part, cycle, cal=cal, age=part_ages(db).get(part.id))
 
     weather_basis = None
     if part.part_type.formula in CAUSES:
@@ -931,6 +946,9 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
         "due_hi": unit.due_hi,
         "days_left": unit.days_left,
         "status": unit.status,
+        "prob": unit.prob,
+        "age": unit.age,
+        "known": unit.known,
         "weather_basis": weather_basis,
         "risk": (lambda r: _risk_dict(r) if r else None)((_risk_preds(db) or {}).get(part.id)),
         "history": [
@@ -1071,187 +1089,6 @@ def risk_ranking(limit: int = 20, station_id: int | None = None, db: Session = D
     return {"model": _risk_model_info(db), "mean_prob": round(sum(probs) / len(probs), 4), "parts": rows}
 
 
-# ---------- 4-6. 교체 물량 ----------
-
-
-def _quarter(d: date) -> tuple[int, int]:
-    return d.year, (d.month - 1) // 3 + 1
-
-
-def _quarter_label(yq: tuple[int, int]) -> str:
-    return f"{yq[0]}년 {yq[1]}분기"
-
-
-def _next_quarter(yq: tuple[int, int], n: int) -> tuple[int, int]:
-    idx = yq[0] * 4 + (yq[1] - 1) + n
-    return idx // 4, idx % 4 + 1
-
-
-def _next_month(ym: tuple[int, int], n: int) -> tuple[int, int]:
-    idx = ym[0] * 12 + (ym[1] - 1) + n
-    return idx // 12, idx % 12 + 1
-
-
-def _plan_counts(db: Session, today: date, buckets: list, bucket_of, which: str = "years") -> tuple[dict, dict, dict[str, int]]:
-    """앞으로의 교체 예정을 기간(buckets)마다 부품 종류별·역 x 부품 종류별로 센다.
-
-    교체한 뒤 다음 주기 예정일도 기간 안이면 다시 센다. 이미 지난(위험) 부품은 지금 기간에 넣는다.
-    확인 필요(기록 없이 예정일 지남)는 언제 바꿀지 알 수 없어 따로 센다.
-    역별은 {(역 id, 부품 코드): 개수}로 준다 — 역 합계만 주면 그 역에 무슨 부품을 챙겨 가야 할지 몰랐다(2026-11-02).
-    which: "years"(예정 주기) | "lo_years" | "hi_years"(주기 80% 범위의 양 끝으로 세 보기, 2026-11-16).
-    """
-    window = set(buckets)
-    by_part = {b: {p["code"]: 0 for p in PART_TYPES} for b in buckets}
-    by_station: dict = {b: {} for b in buckets}
-    check: dict[str, int] = {p["code"]: 0 for p in PART_TYPES}
-
-    cal_map = calibration_map(db, today)
-    for part, _cycle in _joined_parts(db):  # 부품 열 값 캐시(psd/status.py) — 부품을 ORM 객체로 다시 읽지 않는다
-        c = cal_map[(part.station_id, part.part_type_code)]
-        years = c.years if which == "years" else max(0.5, min(getattr(c, which), MAX_YEARS))
-        due = next_due_date(part.install_date, years)
-        days_left = (due - today).days
-        status = judge_status(days_left, part.has_record, c.red_days, c.yellow_days)
-        if status == "확인_필요":
-            check[part.part_type_code] += 1
-            continue
-        d = today if days_left < 0 else due
-        cycle_days = max(1, round(years * 365.25))  # 0 이하면 무한 루프라 최소 1일
-        while True:
-            b = bucket_of(d)
-            if b not in window:
-                break
-            by_part[b][part.part_type_code] += 1
-            key = (part.station_id, part.part_type_code)
-            by_station[b][key] = by_station[b].get(key, 0) + 1
-            d = d + timedelta(days=cycle_days)
-    return by_part, by_station, check
-
-
-# 교체 계획 화면의 기간: 12개월은 월별, 3년은 분기별, 5년은 연도별. 지금 달·분기·해(남은 기간만)를 맨 앞에 넣는다
-PLAN_SPANS = ("12m", "3y", "5y")
-
-
-def _station_rows(by_key: dict[tuple[int, str], int], names: dict[int, str]) -> list[dict]:
-    """{(역 id, 부품 코드): 개수} → 역마다 합계와 부품별 개수, 많은 역부터."""
-    rows: dict[int, dict] = {}
-    for (sid, code), n in by_key.items():
-        r = rows.setdefault(sid, {"id": sid, "name": names[sid], "count": 0, "parts": {}})
-        r["count"] += n
-        r["parts"][code] = n
-    return sorted(rows.values(), key=lambda r: (-r["count"], r["id"]))
-
-
-@app.get("/api/replacement-plan")
-def replacement_plan(span: str = "12m", db: Session = Depends(get_db)):
-    """기간마다 교체 예정 부품 수(부품 종류별·역별). 자재 발주와 작업 배분, 몰리는 때 앞당겨 나눌 역 고르기에 쓴다."""
-    return _replacement_plan(span, db)
-
-
-def _replacement_plan(span: str, db: Session) -> dict:
-    if span not in PLAN_SPANS:
-        raise HTTPException(400, f"span은 {', '.join(PLAN_SPANS)} 중 하나여야 함")
-    today = date.today()
-    if span == "12m":
-        buckets = [_next_month((today.year, today.month), i) for i in range(13)]
-        bucket_of, label, unit = (lambda d: (d.year, d.month)), (lambda b: f"{b[0]}년 {b[1]}월"), "month"
-    elif span == "3y":
-        buckets = [_next_quarter(_quarter(today), i) for i in range(13)]
-        bucket_of, label, unit = _quarter, _quarter_label, "quarter"
-    else:
-        buckets = [(today.year + i, 0) for i in range(6)]
-        bucket_of, label, unit = (lambda d: (d.year, 0)), (lambda b: f"{b[0]}년"), "year"
-    by_part, by_station, check = _plan_counts(db, today, buckets, bucket_of)
-    # 주기 80% 범위의 양 끝으로도 세어 본다 — 물량 계획을 "몇 개 안팎"으로 잡게(2026-11-16)
-    early, _s1, _c1 = _plan_counts(db, today, buckets, bucket_of, "lo_years")
-    late, _s2, _c2 = _plan_counts(db, today, buckets, bucket_of, "hi_years")
-    alt = {b: sorted((sum(early[b].values()), sum(late[b].values()), sum(by_part[b].values()))) for b in buckets}
-    names = {s.id: s.name for s in db.execute(select(Station)).scalars()}
-    # 계획은 예정 교체만 센다. 돌발 고장 대비 예비품은 지난 1년 고장 교체 수를 참고로 같이 준다 — 3년 계획에 타이밍벨트가
-    # 0개로 나와도 실제로는 고장이 나고 있어, 0만 보고 발주하면 예비품이 모자랐다(2026-11-02)
-    recent_failures = {p["code"]: 0 for p in PART_TYPES}
-    for (_sid, code), n in _recent_failures(db, today).items():
-        recent_failures[code] += n
-    return {
-        "today": today,
-        "span": span,
-        "unit": unit,
-        "check": {"counts": check, "total": sum(check.values())},
-        "recent_failures": recent_failures,
-        "buckets": [
-            {
-                "label": label(b),
-                "year": b[0],
-                "sub": b[1],
-                "counts": by_part[b],
-                "total": sum(by_part[b].values()),
-                "total_lo": alt[b][0],  # 주기 범위 양 끝(빠르게·늦게)과 예정 주기로 센 수 중 가장 적은·많은 값
-                "total_hi": alt[b][2],
-                "stations": _station_rows(by_station[b], names),
-            }
-            for b in buckets
-        ],
-    }
-
-
-@app.get("/api/replacement-plan/export")
-def export_replacement_plan(span: str = "12m", db: Session = Depends(get_db)):
-    """교체 계획을 엑셀로: "부품별"(부품 x 기간), "역별"(역 x 기간), "역x부품"(기간·역·부품·수량 한 줄씩 — 발주서에 거르기 좋게)."""
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
-    from openpyxl.utils import get_column_letter
-
-    plan = _replacement_plan(span, db)
-    B = plan["buckets"]
-    labels = [b["label"] for b in B]
-    wb = Workbook()
-
-    def sheet(ws, header: list[str], rows: list[list], widths: list[int]):
-        ws.append(header)
-        for cell in ws[1]:
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="1D5EA8")
-        for r in rows:
-            ws.append(r)
-        ws.freeze_panes = "B2"
-        for i, w in enumerate(widths, start=1):
-            ws.column_dimensions[get_column_letter(i)].width = w
-
-    by_part = wb.active
-    by_part.title = "부품별"
-    rf = plan["recent_failures"]
-    part_rows = [[p["name"], *[b["counts"][p["code"]] for b in B], sum(b["counts"][p["code"]] for b in B), rf[p["code"]]] for p in PART_TYPES]
-    part_rows.append(["합계", *[b["total"] for b in B], sum(b["total"] for b in B), sum(rf.values())])
-    sheet(by_part, ["부품", *labels, "합계", "참고: 지난 1년 고장 교체(예비품)"], part_rows, [16, *[12] * len(B), 10, 18])
-    for cell in by_part[by_part.max_row]:
-        cell.font = Font(bold=True)
-
-    stations: dict[int, dict] = {}
-    for i, b in enumerate(B):
-        for s in b["stations"]:
-            stations.setdefault(s["id"], {"name": s["name"], "n": [0] * len(B)})["n"][i] = s["count"]
-    st_rows = [[v["name"], *v["n"], sum(v["n"])] for _sid, v in sorted(stations.items())]
-    sheet(wb.create_sheet("역별"), ["역", *labels, "합계"], st_rows, [12, *[12] * len(B), 10])
-
-    long_rows = [[b["label"], s["name"], NAME_BY_CODE[code], n]
-                 for b in B for s in sorted(b["stations"], key=lambda s: s["id"])
-                 for code in (p["code"] for p in PART_TYPES) if (n := s["parts"].get(code))]
-    ws = wb.create_sheet("역x부품")
-    sheet(ws, ["기간", "역", "부품", "수량"], long_rows, [14, 12, 16, 8])
-    ws.auto_filter.ref = ws.dimensions
-
-    if plan["check"]["total"]:
-        note = wb.create_sheet("확인 필요")
-        sheet(note, ["부품", "개수(계획에서 뺌 — 기록 없이 예정일이 지나 교체 여부부터 확인)"],
-              [[NAME_BY_CODE[c], n] for c, n in plan["check"]["counts"].items() if n], [16, 60])
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    name = {"12m": "12개월", "3y": "3년", "5y": "5년"}[span]
-    today = plan["today"]
-    return _xlsx_response(buf.getvalue(), f"PSD_교체계획_{name}_{today:%Y%m%d}.xlsx", f"PSD_plan_{span}_{today:%Y%m%d}.xlsx")
-
-
 # ---------- 4-6-1. 내년 부품 사용량(예산) 계획 (2026-11-28, psd/demand.py) ----------
 # 코레일 요구: 연간 계획 예산 — 내년에 부품을 몇 개 쓸지 모델로, 전체와 업체별로. 교체 계획(예정일 하나씩)과 달리
 # 한 부품이 여러 번 고장 나는 것·돌발 고장·사전조치 교체까지 센다. 시뮬레이션이 몇 초 걸려 기록이 그대로면 결과를 다시 쓴다.
@@ -1281,8 +1118,35 @@ def budget_plan(year: int | None = None, db: Session = Depends(get_db)):
     """내년(year) 부품 사용량: 소분류 × (전체·업체 1·업체 2), 교체(주요 부품)·단순교체(부속 부품), 평균과 80% 범위.
     비교용으로 재작년 실적, 올해 기록(마지막 기록 날까지)과 올해 예상(기록 + 모델이 채운 나머지)."""
     out = dict(_budget(db, year))
-    out.pop("by_station")  # 화면엔 안 쓴다(엑셀 '역별' 시트)
+    by_station = out.pop("by_station")  # 줄마다는 엑셀 '역별' 시트. 화면엔 역 합계만
+    tot: dict[int, dict] = {}
+    for x in by_station:
+        t = tot.setdefault(x["station_id"], {"station_id": x["station_id"], "station": x["station"], "vendor": x["vendor"], "uses": 0.0})
+        t["uses"] += x["full"] + x["partial"]
+    out["station_totals"] = sorted(({**t, "uses": round(t["uses"], 1)} for t in tot.values()), key=lambda t: -t["uses"])
+    # 달별: 수명 모델은 계절을 따로 보지 않아 달마다 고르게 나온다. "언제 몰리나"는 고장 경향에서 잰 달별 비율
+    # (같은 부품·같은 나이라면 생길 고장 대비, psd/analysis.py)로 한 해 합계를 나눈다 — 합계는 그대로
+    w = _month_weights(db)
+    out["seasonal"] = w is not None
+    if w is not None:
+        out["totals"] = {k: {**v, "monthly": [round(sum(v["monthly"]) * x, 1) for x in w]} for k, v in out["totals"].items()}
     return out
+
+
+def _month_weights(db: Session) -> list[float] | None:
+    """달마다 한 해 고장 중 몫(합 1). 고장 경향의 달별 비율 × 그 달 날 수. 잴 수 없으면 None."""
+    try:
+        from psd import analysis as A
+
+        panel = A.get_panel(db)
+        cm, dm = A.code_mask(panel), A.day_mask(panel)
+        by_month = A.cached("when", ("", "", (), "", "", ""), lambda: A.when(panel, cm, dm))["by_month"]
+        days = [31, 28.25, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        raw = [(m.get("ratio") or 1.0) * d for m, d in zip(by_month, days)]
+        tot = sum(raw)
+        return [x / tot for x in raw] if len(raw) == 12 and tot > 0 else None
+    except Exception:
+        return None
 
 
 @app.get("/api/budget-plan/export")
@@ -1634,16 +1498,21 @@ def _group_snapshot(db: Session, keys: set[tuple[int, str]]) -> dict[tuple[int, 
     out: dict[tuple[int, str], dict] = {}
     cycle_map = _cycle_map(db)
     cal = calibration_map(db, today, use_cache=False)  # 커밋 전 상태를 봐야 한다. 형상·치우침을 전 역으로 함께 추정해 한 번에 계산
+    from psd.calibrate import current_ages
+
+    ages = current_ages(db, today)
     for station_id in {s for s, _ in keys}:
         units: dict[str, list[UnitStatus]] = {}
         for p in db.execute(select(Part).where(Part.station_id == station_id)).scalars():
             if (station_id, p.part_type_code) in keys:
                 key = (station_id, p.part_type_code)
-                units.setdefault(p.part_type_code, []).append(to_unit_status(p, cycle_map[key], today, cal[key]))
+                units.setdefault(p.part_type_code, []).append(to_unit_status(p, cycle_map[key], today, cal[key], ages.get(p.id)))
         for code, us in units.items():
             c = cal[(station_id, code)]
-            soon = min(us, key=lambda u: u.days_left)
+            soon = worst(us)
             out[(station_id, code)] = {
+                "prob": soon.prob,
+                "expected": round(sum(u.prob for u in us), 2),
                 "years": round(c.years, 2),
                 "formula_years": round(c.formula_years, 2),
                 "failures": c.failures,
@@ -2029,6 +1898,15 @@ def _recent_failures(db: Session, today: date, station_id: int | None = None) ->
     return {(sid, code): n for sid, code, n in db.execute(q)}
 
 
+def _usage_by_station(db: Session) -> tuple[dict[tuple[int, str], tuple[float, float]], int | None]:
+    """(역, 부품) → 내년 (주요 부품 교체, 부속 교체) 예상, 그 해. 예측을 못 하면 빈 값(보고서엔 0으로)."""
+    try:
+        b = _budget(db, None)
+    except HTTPException:
+        return {}, None
+    return {(x["station_id"], x["code"]): (x["full"], x["partial"]) for x in b["by_station"]}, b["year"]
+
+
 def _door_positions(db: Session, station_id: int | None = None) -> dict:
     """문 id → 보고서용 위치(psd/report_common.DoorPos)."""
     from psd.report_common import DoorPos
@@ -2048,21 +1926,24 @@ def download_report(station_id: int | None = None, db: Session = Depends(get_db)
         if station is None:
             raise HTTPException(404, "역 없음")
         statuses = station_unit_statuses(db, station_id)
-        title, filename = f"{station.name}역 PSD 부품 교체 보고서", f"PSD_보고서_{station.name}_{today:%Y%m%d}.xlsx"
+        title, filename = f"{station.name}역 PSD 부품 보고서", f"PSD_보고서_{station.name}_{today:%Y%m%d}.xlsx"
     else:
         statuses = all_unit_statuses(db)
-        title, filename = "동해선 PSD 부품 교체 보고서(전체 역)", f"PSD_보고서_전체_{today:%Y%m%d}.xlsx"
+        title, filename = "동해선 PSD 부품 보고서(전체 역)", f"PSD_보고서_전체_{today:%Y%m%d}.xlsx"
 
     station_names = {s.id: s.name for s in db.execute(select(Station)).scalars() if any(u.station_id == s.id for u in statuses)}
+    usage, year = _usage_by_station(db)
+    if station_id is not None:
+        usage = {k: v for k, v in usage.items() if k[0] == station_id}
     wb = build_report_workbook(statuses, station_names, _door_positions(db, station_id), PSD_START,
-                               _recent_failures(db, today, station_id), title, today)
+                               _recent_failures(db, today, station_id), title, today, usage=usage, usage_year=year)
     buf = io.BytesIO()
     wb.save(buf)
     # 한글 파일명은 filename*=UTF-8''(RFC 5987)로 준다 — HTTP 헤더는 latin-1만 돼서 그냥 넣으면 응답 생성이 죽었다
     return _xlsx_response(buf.getvalue(), filename, "PSD_report.xlsx")
 
 
-def _station_pdf(db: Session, station: Station) -> bytes:
+def _station_pdf(db: Session, station: Station, usage_all: tuple | None = None) -> bytes:
     """역 1곳의 PSD 부품 교체 현황 보고서(PDF, A4 2쪽). 양식은 psd/report_pdf.py."""
     from psd.report_pdf import DoorInfo, RecordInfo, build_station_pdf
 
@@ -2083,6 +1964,7 @@ def _station_pdf(db: Session, station: Station) -> bytes:
         .all()
     )
     total = db.scalar(select(func.count()).select_from(ReplacementRecord).where(ReplacementRecord.station_id == station.id))
+    usage, year = usage_all or _usage_by_station(db)
     return build_station_pdf(
         station_id=station.id,
         station_name=station.name,
@@ -2096,6 +1978,8 @@ def _station_pdf(db: Session, station: Station) -> bytes:
         ],
         record_total=total,
         recent_failures={code: n for (_sid, code), n in _recent_failures(db, date.today(), station.id).items()},
+        usage={code: v for (sid, code), v in usage.items() if sid == station.id},
+        usage_year=year,
     )
 
 
@@ -2125,8 +2009,9 @@ def download_all_stations_report_pdf(db: Session = Depends(get_db)):
     from pypdf import PdfWriter
 
     writer = PdfWriter()
+    usage_all = _usage_by_station(db)  # 예측은 한 번만
     for station in db.execute(select(Station).where(Station.in_service).order_by(Station.seq)).scalars():
-        writer.append(io.BytesIO(_station_pdf(db, station)))
+        writer.append(io.BytesIO(_station_pdf(db, station, usage_all)))
     buf = io.BytesIO()
     writer.write(buf)
     return _pdf_response(buf.getvalue(), f"PSD_역보고서_전체_{date.today():%Y%m%d}.pdf")

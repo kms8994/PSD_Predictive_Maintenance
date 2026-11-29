@@ -1,12 +1,11 @@
-"""PSD 교체 보고서(엑셀). 역 하나 또는 전체 역 (2026-11-02 다시 짬).
+"""PSD 보고서(엑셀). 역 하나 또는 전체 역 (2026-11-02 다시 짬, 2026-11-28 화면 정리에 맞춤).
 
-예전 보고서는 부품 하나가 한 줄(역 하나에 194줄, 전체 4,400줄)이고 주기 범위·날씨 판정 같은 계산 값이 섞여
-있어, 받는 사람이 "무엇을 몇 개 언제까지"를 직접 세어야 했다. 시트를 쓰임새대로 나눈다.
+시트를 쓰임새대로 나눈다. 상태 = 앞으로 6개월 안 고장 가능성(psd/status.py), 사용 예상 = 화면 "내년 준비"(psd/demand.py).
 
-1. 요약: 상태별 개수, 자재 주문 수량(부품 x 기간 + 예비품 참고), 읽는 법
-2. 교체 작업: 1년 안 교체할 것(+ 확인 필요)을 부품·예정일별로 묶고 대상 안전문을 나열. 완료일·비고 칸은 비워 둔다
-3. 역별 주문(전체 역 보고서만): 역 x 부품 기간별 개수 — 역마다 자재를 나눠 보낼 때
-4. 전체 부품: 부품 하나하나(예전 보고서와 같은 단위). 거르기·정렬용
+1. 요약: 상태별 개수, 내년 부품 사용 예상(부품별 + 예비품 참고), 읽는 법
+2. 점검·대비: 높음·보통인 부품을 부품별로 묶고 대상 안전문을 나열. 확인일·비고 칸은 비워 둔다
+3. 역별 사용 예상(전체 역 보고서만): 역 x 부품 내년 사용 예상 — 역마다 자재를 나눠 보낼 때
+4. 전체 부품: 부품 하나하나. 거르기·정렬용
 """
 from __future__ import annotations
 
@@ -17,7 +16,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from psd.catalog import SIDES
-from psd.report_common import NAME, PART_ORDER, STATUS_LABEL, WINDOWS, DoorPos, doors_text, left_text, order_counts, work_groups
+from psd.report_common import NAME, PART_ORDER, STATUS_LABEL, DoorPos, doors_text, pct_text, usage_rows, work_groups
 from psd.status import UnitStatus
 
 # 화면 .pill 색과 맞춘다(psd/web/index.html)
@@ -55,8 +54,13 @@ def build_report_workbook(
     recent_failures: dict[tuple[int, str], int],
     title: str,
     today: date | None = None,
+    usage: dict[tuple[int, str], tuple[float, float]] | None = None,
+    usage_year: int | None = None,
 ) -> Workbook:
-    """install_dates: 역 id → PSD 사용개시일(교체 기록이 없는 부품의 기준일). recent_failures: (역, 부품) → 지난 1년 고장 교체 수."""
+    """install_dates: 역 id → PSD 사용개시일(교체 기록이 없는 부품의 기준일). recent_failures: (역, 부품) → 지난 1년 고장 교체 수.
+    usage: (역, 부품) → 내년 (주요 부품 교체, 부속 교체) 예상(psd/demand.py)."""
+    usage = usage or {}
+    yl = f"{usage_year}년" if usage_year else "내년"
     today = today or date.today()
     multi = len({u.station_id for u in statuses}) > 1
     wb = Workbook()
@@ -71,23 +75,27 @@ def build_report_workbook(
     ws["A2"].font = Font(color="666666")
 
     counts = {k: sum(1 for u in statuses if u.status == k) for k in STATUS_LABEL}
-    _header(ws, 4, ["교체 임박(6개월 안)", "확인 필요", "주의(1년 안)", "안전"])
+    _header(ws, 4, ["높음", "보통", "낮음", "기록 부족", "6개월 예상 고장"])
     for col, k in enumerate(STATUS_LABEL, start=1):
         c = ws.cell(row=5, column=col, value=counts[k])
         c.font, c.alignment, c.border = Font(bold=True, size=13, color=FONT[k]), Alignment(horizontal="center"), THIN
+    c = ws.cell(row=5, column=5, value=round(sum(u.prob for u in statuses), 1))
+    c.font, c.alignment, c.border = Font(bold=True, size=13), Alignment(horizontal="center"), THIN
 
-    ws["A7"] = "자재 주문 수량"
+    ws["A7"] = f"{yl} 부품 사용 예상"
     ws["A7"].font = Font(bold=True, size=12)
-    ws["A8"] = "예정일이 그 기간에 오는 부품 수입니다. 돌발 고장은 언제 날지 몰라 빠져 있으니 예비품은 오른쪽 '지난 1년 고장'을 참고하세요."
+    ws["A8"] = "부품마다 내년 말까지 굴려 본 시뮬레이션 평균(화면 '내년 준비'와 같은 값). 예비품은 오른쪽 '지난 1년 고장'을 참고하세요."
     ws["A8"].font = Font(color="666666")
-    head = ["부품", *[label for _k, label, _d in WINDOWS[:2]], "1년 안 합계", WINDOWS[2][1], "확인 필요", "지난 1년 고장(예비품 참고)"]
-    _header(ws, 9, head)
-    oc = order_counts(statuses)
+    _header(ws, 9, ["부품", "주요 부품(교체)", "부속(단순교체)", "합계", "지난 1년 고장(예비품 참고)"])
+    use_by_code: dict[str, tuple[float, float]] = {}
+    for (sid, code), (f, pa) in usage.items():
+        a0, b0 = use_by_code.get(code, (0.0, 0.0))
+        use_by_code[code] = (a0 + f, b0 + pa)
     fails_by_code = {code: sum(n for (sid, c), n in recent_failures.items() if c == code) for code in PART_ORDER}
     r = 10
-    totals = [0] * 6
-    for code, n in oc.items():
-        vals = [n["6m"], n["1y"], n["6m"] + n["1y"], n["2y"], n["check"], fails_by_code.get(code, 0)]
+    totals = [0.0, 0.0, 0.0, 0]
+    for code, full, partial, f in usage_rows(use_by_code, fails_by_code):
+        vals = [round(full), round(partial), round(full + partial), f]
         totals = [a + b for a, b in zip(totals, vals)]
         ws.cell(row=r, column=1, value=NAME[code]).border = THIN
         for col, v in enumerate(vals, start=2):
@@ -103,54 +111,53 @@ def build_report_workbook(
 
     notes = [
         "읽는 법",
-        "· 교체 임박 = 예정일까지 6개월 이하(이미 지난 것 포함), 주의 = 1년 이하, 확인 필요 = 교체 기록 없이 예정일이 지남(바꿨는지부터 확인).",
-        "· 예정일 = 마지막 교체일(기록이 없으면 PSD 사용개시일) + 그 역·부품의 교체주기. 교체주기는 제조사 권장 10년을 역 날씨와 고장 기록으로 보정한 값입니다.",
-        "· 80% 범위 = 교체주기의 80% 범위로 계산한 예정일 범위(실제 교체 시기가 이 사이일 가능성 80%). 늦은 쪽은 권장 10년까지만 씁니다.",
-        "· '교체 작업' 시트에 어느 안전문의 무엇을 언제까지 바꿀지 묶어 두었습니다. 완료일·비고 칸에 적어 현장에서 쓰세요.",
+        "· 상태 = 지금 나이까지 버틴 부품이 앞으로 6개월 안에 고장 날 가능성. 기본 높음 25% 이상, 보통 10% 이상(화면 '설정'에서 바꿈).",
+        "· 기록 부족 = 그 부품의 전 역 고장 기록이 적어 수명을 아직 믿기 어려움. 기록이 쌓이면 자동으로 바뀝니다.",
+        "· 수명은 제조사 권장 10년을 역 날씨와 고장 기록으로 배운 값이고, 수리는 나이를 그대로, 교체는 새것으로 셉니다.",
+        "· '점검·대비' 시트에 어느 안전문의 무엇을 먼저 볼지 묶어 두었습니다. 확인일·비고 칸에 적어 현장에서 쓰세요.",
     ]
     for i, t in enumerate(notes):
         c = ws.cell(row=r + 2 + i, column=1, value=t)
         c.font = Font(bold=True) if i == 0 else Font(color="555555")
-    _widths(ws, [20, 14, 14, 14, 14, 12, 24])
+    _widths(ws, [20, 16, 16, 12, 24])
 
-    # ---------- 2. 교체 작업 ----------
-    ws = wb.create_sheet("교체 작업")
-    cols = (["역"] if multi else []) + ["상태", "부품", "수량", "교체 예정일", "남은 기간", "대상 안전문", "완료일", "비고"]
+    # ---------- 2. 점검·대비 ----------
+    ws = wb.create_sheet("점검·대비")
+    cols = (["역"] if multi else []) + ["상태", "부품", "수량", "가장 높은 가능성", "6개월 예상 고장", "대상 안전문", "확인일", "비고"]
     _header(ws, 1, cols)
     groups = work_groups(statuses, doors)
     for i, g in enumerate(groups, start=2):
-        vals = ([station_names[g.station_id]] if multi else []) + [None, NAME[g.part_type_code], g.count, g.due, left_text(g.days_left), doors_text(g), None, None]
+        vals = ([station_names[g.station_id]] if multi else []) + [None, NAME[g.part_type_code], g.count, pct_text(g.prob), round(g.expected, 1), doors_text(g), None, None]
         for col, v in enumerate(vals, start=1):
             c = ws.cell(row=i, column=col, value=v)
             c.border = THIN
             c.alignment = Alignment(vertical="top", wrap_text=cols[col - 1] == "대상 안전문")
         _status_cell(ws.cell(row=i, column=cols.index("상태") + 1), g.status)
-        ws.cell(row=i, column=cols.index("교체 예정일") + 1).number_format = "yyyy-mm-dd"
         ws.cell(row=i, column=cols.index("수량") + 1).alignment = Alignment(horizontal="center", vertical="top")
     if not groups:
-        ws.cell(row=2, column=1, value="1년 안에 교체할 부품이 없습니다.")
+        ws.cell(row=2, column=1, value="고장 가능성이 높음·보통인 부품이 없습니다.")
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
-    _widths(ws, ([10] if multi else []) + [11, 16, 7, 13, 13, 52, 12, 20])
+    _widths(ws, ([10] if multi else []) + [11, 16, 7, 14, 14, 52, 12, 20])
 
-    # ---------- 3. 역별 주문(전체 역) ----------
+    # ---------- 3. 역별 사용 예상(전체 역) ----------
     if multi:
-        ws = wb.create_sheet("역별 주문")
-        _header(ws, 1, ["역", "부품", WINDOWS[0][1], WINDOWS[1][1], "1년 안 합계", WINDOWS[2][1], "확인 필요", "지난 1년 고장"])
+        ws = wb.create_sheet("역별 사용 예상")
+        _header(ws, 1, ["역", "부품", f"{yl} 주요 부품", f"{yl} 부속", "합계", "지난 1년 고장"])
         for sid in sorted(station_names):
-            st = [u for u in statuses if u.station_id == sid]
-            for code, n in order_counts(st).items():
-                vals = [n["6m"], n["1y"], n["6m"] + n["1y"], n["2y"], n["check"], recent_failures.get((sid, code), 0)]
-                if not any(vals):
+            for code in PART_ORDER:
+                f, pa = usage.get((sid, code), (0.0, 0.0))
+                fl = recent_failures.get((sid, code), 0)
+                if f + pa < 0.5 and not fl:
                     continue
-                ws.append([station_names[sid], NAME[code], *[v or None for v in vals]])
+                ws.append([station_names[sid], NAME[code], round(f, 1), round(pa, 1), round(f + pa, 1), fl or None])
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = ws.dimensions
-        _widths(ws, [10, 16, 11, 11, 12, 11, 10, 12])
+        _widths(ws, [10, 16, 14, 12, 10, 12])
 
     # ---------- 4. 전체 부품 ----------
     ws = wb.create_sheet("전체 부품")
-    cols = ["역", "선로", "문", "장애부위", "상태", "다음 교체일", "80% 범위 시작", "80% 범위 끝", "남은 일수", "남은 기간", "교체주기(년)", "마지막 교체일", "기준"]
+    cols = ["역", "선로", "문", "부품", "상태", "6개월 고장 가능성", "지금 나이(년)", "평균 수명(년)", "참고: 평균 수명으로 센 교체 시점", "마지막 교체일", "기준"]
     _header(ws, 1, cols)
 
     def sort_key(u: UnitStatus):
@@ -160,13 +167,14 @@ def build_report_workbook(
     for i, u in enumerate(sorted(statuses, key=sort_key), start=2):
         d = doors.get(u.door_id) if u.door_id else None
         replaced = u.install_date != install_dates.get(u.station_id)
-        ws.append([station_names[u.station_id], SIDES[d.side] if d else "역 공통", d.no if d else "-", NAME[u.part_type_code], None,
-                   u.due, u.due_lo, u.due_hi, u.days_left, left_text(u.days_left), round(u.cycle_years, 1), u.install_date,
+        ws.append([station_names[u.station_id], SIDES[d.side] if d else "역 장비", d.no if d else "-", NAME[u.part_type_code], None,
+                   round(u.prob, 3), round(u.age, 1), round(u.cycle_years, 1), u.due, u.install_date,
                    "마지막 교체일" if replaced else "PSD 사용개시일(교체 기록 없음)"])
         _status_cell(ws.cell(row=i, column=5), u.status)
-        for col in (6, 7, 8, 12):
+        ws.cell(row=i, column=6).number_format = "0%"
+        for col in (9, 10):
             ws.cell(row=i, column=col).number_format = "yyyy-mm-dd"
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
-    _widths(ws, [10, 12, 11, 16, 11, 12, 12, 12, 9, 13, 11, 13, 26])
+    _widths(ws, [10, 12, 11, 16, 11, 14, 12, 12, 16, 13, 26])
     return wb
