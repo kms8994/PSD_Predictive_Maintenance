@@ -1780,11 +1780,6 @@ details.more[open] > summary { margin-bottom: 10px; }
       ${w ? `<div class="panel"><div class="headrow"><h3>역 × 달</h3><span class="small muted">칸 = 평소 대비 %(빨강 = 많음, 파랑 = 적음) · 역 이름을 누르면 그 역</span></div>
         <div class="scroll"><table class="hgrid heat"><tr><th>역</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}월</th>`).join("")}</tr>${heat}</table></div></div>` : ""}
       ${pwPanel(pw, pw ? pw.half_n : 50)}
-      <div class="panel" id="an-parts">
-        <div class="headrow"><h3>부품별 날씨 영향</h3><button type="button" class="btn ghost" data-an-parts>불러오기 (처음엔 몇 초)</button></div>
-        <p class="small muted">부품마다 평년보다 습한(더운·추운·바람 센) 날에 같은 역·같은 달 다른 날보다 고장이 얼마나 많은지. 고장이 20건 안 되는 부품은 기록이 더 필요해 재지 않습니다.</p>
-        <div id="an-parts-body"></div>
-      </div>
     </section>`;
   }
   const ANCOND = { rain: "비 온 날", heavy_rain: "폭우", cond: "결로", heat: "폭염", cold: "한파", thaw: "해동", wind: "강풍·비바람" };
