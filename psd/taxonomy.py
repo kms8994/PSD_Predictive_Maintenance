@@ -6,17 +6,21 @@
 
 환경변수 PSD_TAXONOMY로 파일을 고를 수 있다: "sample" 또는 JSON 파일 경로.
 
+2026-11-29: 분류표에는 **예측 대상만** 둔다(코레일 담당자: 구동부·센서부 중점 + 통신(RF장치·TIP) + 제어기 DCU + 가이드레일,
+나머지는 필요 없음). 도어·전원·현시·기타 등 다른 소분류는 지웠다 — 원본은 코레일 양식 파일에 그대로 있다.
+현장 엑셀에는 모든 장애가 한 파일에 적히므로, 그 소분류 **이름만** skip 목록에 남겨 읽을 때 건너뛴다(오타와 구분하려고).
+
 파일 형식:
     groups: 대분류 이름 목록("구동부 장애" ...)
     units: [{code, name, group, unit("door"|"station"), formula("motor"|"dcm"|"humid"|"fixed"|null),
-             symptoms(장애내용① 목록, 비면 자유 입력), main_parts, minor_parts}, ...]
+             symptoms(장애내용① 목록, 비면 자유 입력), main_parts, minor_parts,
+             form_from({name, symptoms} — 양식에 없는 부품일 때: 양식의 이 소분류 + 이 장애내용①이면 이 부품, 없어도 된다)}, ...]
     aliases: {현장에서 다르게 적는 소분류 표기: 코드}
-    splits: [{code, name, from(양식 소분류 코드), symptoms(이 장애내용①이면 갈라 냄), main_parts, minor_parts}, ...] — 없어도 된다
+    skip: [예측 대상이 아닌 양식 소분류 이름 — 읽을 때 건너뛰기만 한다]
 
-갈라 낸 단위(splits, 2026-11-28): 양식에는 없는데 현장이 따로 보고 싶어 하는 부위. 예: 가이드레일은 양식의
-'가동문' 소분류 안에서 장애내용①이 가이드레일 쪽 장애(분류표 splits에 적은 목록)인 기록이다. 엑셀에는 '가동문'으로 적히고,
-읽을 때 장애내용①을 보고 갈라 낸다(classify). 내려받을 때는 다시 '가동문'으로 쓴다(form_name).
-대분류·문/역 단위는 원래 소분류를 따르고, 날씨 공식은 없다(데이터로 배운다).
+가이드레일(GUIDE): 양식에는 없는 부품이다. 현장 엑셀의 '가동문' 줄 중 장애내용①이 가이드레일 쪽 장애(분류표에 적은 3가지)인 것이
+가이드레일이다(2026-11-28 코레일 확인). 프로그램 안에서도, 내려받는 엑셀에서도 '가이드레일'이라고 쓴다(2026-11-29 사용자 결정).
+가동문의 다른 장애내용은 대상이 아니라 건너뛴다.
 """
 from __future__ import annotations
 
@@ -43,40 +47,37 @@ class Unit:
     symptoms: tuple[str, ...]
     main_parts: tuple[str, ...]
     minor_parts: tuple[str, ...]
-    split_from: str | None = None  # 갈라 낸 단위면 양식의 원래 소분류 코드
+    form_from: str | None = None  # 양식에 없는 부품이면 양식에서 적히는 소분류 이름(가이드레일 → 가동문)
 
 
 @dataclass(frozen=True)
 class Taxonomy:
     source: str  # "private" | "sample" | 파일 경로
     groups: tuple[str, ...]
-    units: tuple[Unit, ...]  # 양식 소분류 + 갈라 낸 단위(뒤쪽)
+    units: tuple[Unit, ...]  # 예측 대상 부품
     aliases: tuple[tuple[str, str], ...]  # (현장 표기, 코드)
+    skip: tuple[str, ...] = ()  # 건너뛰는 양식 소분류 이름
 
     def by_code(self, code: str) -> Unit:
         return next(u for u in self.units if u.code == code)
 
-    @property
-    def form_units(self) -> tuple[Unit, ...]:
-        """양식에 있는 소분류만(갈라 낸 단위 빼고). 내려받기 양식의 드롭다운 목록."""
-        return tuple(u for u in self.units if u.split_from is None)
-
-    def form_name(self, code: str) -> str:
-        """엑셀 '장애부위②(소분류)'에 쓸 이름. 갈라 낸 단위는 원래 소분류 이름."""
-        u = self.by_code(code)
-        return self.by_code(u.split_from).name if u.split_from else u.name
-
     def classify(self, unit_text: str, symptom: str | None = None) -> str | None:
-        """엑셀 한 줄의 소분류 글 + 장애내용① → 코드. 소분류가 갈라 낸 단위의 원래 소분류이고
-        장애내용①이 그 단위의 목록에 있으면 갈라 낸 단위 코드(예: 가동문 + "이탈" → GUIDE)."""
+        """엑셀 한 줄의 소분류 글 + 장애내용① → 부품 코드. 못 찾거나 건너뛸 소분류면 None(skipped로 구분).
+        양식의 '가동문' + 가이드레일 장애내용① → GUIDE."""
         code = self.resolve(unit_text)
-        if code is None or not symptom:
+        if code is not None:
             return code
-        key = normalize(symptom)
+        key, sym = normalize(unit_text), normalize(symptom or "")
         for u in self.units:
-            if u.split_from == code and key in {normalize(s) for s in u.symptoms}:
+            if u.form_from and normalize(u.form_from) == key and sym in {normalize(s) for s in u.symptoms}:
                 return u.code
-        return code
+        return None
+
+    def skipped(self, unit_text: str) -> str | None:
+        """예측 대상이 아니라 건너뛰는 양식 소분류면 그 이름(가이드레일 장애내용이 아닌 가동문 포함), 아니면 None."""
+        key = normalize(unit_text)
+        names = [*self.skip, *(u.form_from for u in self.units if u.form_from)]
+        return next((n for n in names if normalize(n) == key or normalize(re.sub(r"\(.*?\)", "", n)) == key), None)
 
     def resolve(self, text: str) -> str | None:
         """현장이 적은 소분류 이름 → 코드. 띄어쓰기·쉼표·가운뎃점·괄호 차이는 무시한다. 못 찾으면 None."""
@@ -119,22 +120,16 @@ def _path() -> tuple[Path, str]:
 def load() -> Taxonomy:
     path, source = _path()
     raw = json.loads(path.read_text(encoding="utf-8"))
-    units = tuple(
-        Unit(u["code"], u["name"], u["group"], u["unit"], u.get("formula"), tuple(u.get("symptoms") or ()),
-             tuple(u.get("main_parts") or ()), tuple(u.get("minor_parts") or ()))
-        for u in raw["units"]
-    )
-    form_codes = {u.code for u in units}
-    splits = []
-    for sp in raw.get("splits") or ():
-        if sp.get("from") not in form_codes:
-            raise ValueError(f"분류표 {path}: 갈라 낸 단위 {sp.get('name')!r}의 from {sp.get('from')!r}이 소분류에 없습니다")
-        if not sp.get("symptoms"):
-            raise ValueError(f"분류표 {path}: 갈라 낸 단위 {sp.get('name')!r}에 장애내용(symptoms)이 없습니다")
-        base = next(u for u in units if u.code == sp["from"])
-        splits.append(Unit(sp["code"], sp["name"], base.group, base.unit, None, tuple(sp["symptoms"]),
-                           tuple(sp.get("main_parts") or ()), tuple(sp.get("minor_parts") or ()), split_from=base.code))
-    units = units + tuple(splits)
+    if raw.get("splits"):
+        raise ValueError(f"분류표 {path}: 예전 형식(splits)입니다 — 가이드레일은 units에 form_from으로 적습니다(2026-11-29)")
+    units = []
+    for u in raw["units"]:
+        ff = u.get("form_from") or None
+        if ff is not None and not (ff.get("name") and u.get("symptoms")):
+            raise ValueError(f"분류표 {path}: {u['name']}의 form_from에는 양식 소분류 이름(name)과 부품의 symptoms가 필요합니다")
+        units.append(Unit(u["code"], u["name"], u["group"], u["unit"], u.get("formula"), tuple(u.get("symptoms") or ()),
+                          tuple(u.get("main_parts") or ()), tuple(u.get("minor_parts") or ()), ff["name"] if ff else None))
+    units = tuple(units)
     codes = [u.code for u in units]
     if len(set(codes)) != len(codes):
         raise ValueError(f"분류표 {path}: 소분류 코드가 겹칩니다")
@@ -148,4 +143,8 @@ def load() -> Taxonomy:
     unknown = {c for c in raw.get("aliases", {}).values() if c not in codes}
     if unknown:
         raise ValueError(f"분류표 {path}: aliases가 없는 코드를 가리킵니다: {sorted(unknown)}")
-    return Taxonomy(source, tuple(raw["groups"]), units, tuple(raw.get("aliases", {}).items()))
+    tax = Taxonomy(source, tuple(raw["groups"]), units, tuple(raw.get("aliases", {}).items()), tuple(raw.get("skip") or ()))
+    clash = [n for n in tax.skip if tax.resolve(n)]
+    if clash:
+        raise ValueError(f"분류표 {path}: skip에 예측 대상 소분류가 있습니다: {clash}")
+    return tax

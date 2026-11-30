@@ -103,6 +103,33 @@ def test_fake_panel_station_ranking_and_when():
     assert hum1["verdict"] != "잦음"
 
 
+def test_coast_compare_finds_planted_coastal_effect_per_part(monkeypatch):
+    """바다·하천 가까운 역 vs 아닌 역(2026-11-29): 소분류 0만 가까운 역에서 1.5배로 심으면 그 부품만 '잦음'."""
+    from types import SimpleNamespace
+
+    from psd import stations
+
+    rng = np.random.default_rng(5)
+    days = [date(2023, 1, 1) + timedelta(days=i) for i in range(730)]
+    S, C, D = 12, 2, len(days)
+    near = np.arange(S) % 2 == 0
+    E = np.full((S, C, D), 0.08, dtype=np.float32)
+    eff = np.ones((S, C, D))
+    eff[near, 0, :] *= 1.5
+    O = rng.poisson(E * eff).astype(np.float32)
+    ids = list(range(101, 101 + S))
+    monkeypatch.setattr(stations, "STATION_BY_ID", {sid: SimpleNamespace(near_water=bool(n)) for sid, n in zip(ids, near)})
+    p = A.Panel(days[0], days, ids, {sid: f"역{sid}" for sid in ids}, ["MOTOR", "DCU"], O, E, np.full((S, C), 32), {}, {})
+    r = A.coast_compare(p, np.ones(C, dtype=bool), np.ones(D, dtype=bool))
+    assert len(r["coastal"]) == len(r["inland"]) == 6 and r["estimated"]
+    by = {x["code"]: x for x in r["parts"]}
+    assert by["MOTOR"]["verdict"] == "잦음" and by["MOTOR"]["lo"] < 1.5 < by["MOTOR"]["hi"]
+    assert by["DCU"]["verdict"] != "잦음"
+    assert r["overall"]["coastal_obs"] + r["overall"]["inland_obs"] == r["overall"]["obs"] == int(O.sum())
+    monkeypatch.setattr(stations, "STATION_BY_ID", {sid: SimpleNamespace(near_water=False) for sid in ids})
+    assert A.coast_compare(p, np.ones(C, dtype=bool), np.ones(D, dtype=bool))["overall"] is None  # 한쪽이 3곳 안 되면 비교 안 함
+
+
 def test_day_mask_filters():
     p = _fake_panel()
     assert A.day_mask(p, months=[7]).sum() == 62  # 2년 × 31일

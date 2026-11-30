@@ -28,30 +28,38 @@ def test_sample_codes_are_a_subset_of_the_private_file_when_present(sample):
     if not tx.PRIVATE_FILE.exists():
         pytest.skip("실제 분류표 없음")
     raw = json.loads(tx.PRIVATE_FILE.read_text(encoding="utf-8"))
-    private = {u["code"] for u in raw["units"]} | {u["code"] for u in raw.get("splits") or ()}
+    private = {u["code"] for u in raw["units"]}
     assert {u.code for u in sample.units} <= private
 
 
-def test_split_unit_follows_its_form_unit_and_is_classified_by_symptom(sample):
-    """갈라 낸 단위(가이드레일): 대분류·문 단위는 원래 소분류(가동문)를 따르고, 공식은 없다. 장애내용①로 가른다."""
+def test_guide_rail_is_its_own_part_read_from_sliding_door_symptoms(sample):
+    """가이드레일은 그 이름의 부품(2026-11-29). 현장 엑셀의 가동문 줄은 장애내용①이 가이드레일 목록일 때만 가이드레일로 받고,
+    가동문의 다른 장애내용은 건너뛴다. 소분류 칸에 '가이드레일'을 바로 적어도 받는다."""
     g = sample.by_code("GUIDE")
-    base = sample.by_code(g.split_from)
-    assert (g.split_from, g.group, g.unit, g.formula) == ("SLDOOR", base.group, base.unit, None)
-    assert g not in sample.form_units and base in sample.form_units
-    assert sample.form_name("GUIDE") == "가동문"
+    assert (g.name, g.group, g.unit, g.formula, g.form_from) == ("가이드레일", "도어 장애", "door", None, "가동문")
     assert sample.classify("가동문", g.symptoms[0]) == "GUIDE"
     assert sample.classify("가 동 문", " " + g.symptoms[-1]) == "GUIDE"  # 띄어쓰기 무시
-    assert sample.classify("가동문", "유리 파손") == sample.classify("가동문", None) == "SLDOOR"
+    assert sample.classify("가이드레일", g.symptoms[0]) == sample.classify("가이드레일") == "GUIDE"
+    assert sample.classify("가동문", "유리 파손") is None and sample.classify("가동문", None) is None
+    assert sample.skipped("가동문") == "가동문" and sample.skipped("UPS") == "UPS"
+    assert sample.skipped("모터&엔코더") is None and sample.skipped("없는 부위") is None
     assert sample.classify("모터&엔코더", g.symptoms[0]) == "MOTOR"  # 다른 소분류는 장애내용과 상관없음
 
 
-def test_catalog_keeps_only_feedback_targets(sample):
-    """예측 대상: 구동부·센서·통신 대분류 전부 + DCU + 가이드레일. 가동문(나머지 도어)·종합제어반·UPS는 빠진다."""
-    from psd.catalog import TARGET_CODES, TARGET_GROUPS, is_target
+def test_taxonomy_holds_only_feedback_targets(sample):
+    """분류표 = 예측 대상(구동부·센서·통신 전부 + DCU + 가이드레일). 나머지 소분류는 skip에 이름만(2026-11-29)."""
+    assert {u.code for u in sample.units} == {"MOTOR", "BELT", "HANGER", "OBST", "RF", "DCU", "GUIDE"}
+    assert "도어 장애" in sample.groups and "전원 장애" not in sample.groups  # 대분류도 대상이 있는 것만
+    assert not any(sample.resolve(n) for n in sample.skip)
 
-    targets = [u.code for u in sample.units if is_target(u)]
-    assert set(targets) == {"MOTOR", "BELT", "HANGER", "OBST", "RF", "DCU", "GUIDE"}
-    assert all(sample.by_code(c).group in TARGET_GROUPS or c in TARGET_CODES for c in targets)
+
+def test_private_taxonomy_holds_only_feedback_targets():
+    """실제 분류표: 구동부·센서·통신 대분류 + 제어기의 DCU + 도어의 가이드레일만. 도어·전원·현시·기타 소분류는 없다."""
+    if not tx.PRIVATE_FILE.exists():
+        pytest.skip("실제 분류표 없음")
+    raw = json.loads(tx.PRIVATE_FILE.read_text(encoding="utf-8"))
+    assert all(u["group"] in ("구동부 장애", "센서 장애", "통신 장애") or u["code"] in ("DCU", "GUIDE") for u in raw["units"])
+    assert {"DCU", "GUIDE", "RF", "TIP"} <= {u["code"] for u in raw["units"]}
 
 
 @pytest.mark.parametrize("change, msg", [
@@ -60,9 +68,9 @@ def test_catalog_keeps_only_feedback_targets(sample):
     (lambda d: d["units"][0].update(formula="sunlight"), "formula를 모릅니다"),
     (lambda d: d["units"][0].update(group="없는 대분류"), "groups에 없습니다"),
     (lambda d: d["aliases"].update(엉뚱="NOPE"), "aliases"),
-    (lambda d: d["splits"][0].update({"from": "NOPE"}), "소분류에 없습니다"),
-    (lambda d: d["splits"][0].update(symptoms=[]), "장애내용"),
-    (lambda d: d["splits"][0].update(code="MOTOR"), "겹칩니다"),
+    (lambda d: d.update(splits=[{"code": "X"}]), "예전 형식"),
+    (lambda d: d["units"][0].update(form_from={"name": ""}), "form_from"),
+    (lambda d: d["skip"].append("모터&엔코더"), "skip에 예측 대상"),
 ])
 def test_bad_taxonomy_file_is_rejected(tmp_path, monkeypatch, change, msg):
     raw = json.loads(tx.SAMPLE_FILE.read_text(encoding="utf-8"))

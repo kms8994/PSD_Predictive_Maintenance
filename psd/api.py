@@ -332,42 +332,47 @@ def list_stations(db: Session = Depends(get_db)):
 
 @app.get("/api/work-items")
 def work_items(db: Session = Depends(get_db)):
-    """챙길 목록: 고장 가능성이 높음·보통인 부품(과 기록 부족)을 역 x 부품 x 상태로 묶어 급한 순서로.
+    """챙길 목록: 고장 가능성이 높음·보통인(또는 기록 부족인) 부품이 있는 역 x 부품을 한 줄씩, 급한 순서로.
 
     2026-11-28: 예전엔 예정일로 묶었는데(같은 날 개통한 역의 같은 부품 32개가 같은 예정일), 고장 나야 교체하는 현장에선 예정일이
-    할 일이 되지 않아 앞으로 6개월 고장 가능성(psd/status.py)으로 바꿨다. 묶음마다 가장 높은 가능성과 예상 고장 수(가능성 합)를 준다.
+    할 일이 되지 않아 앞으로 6개월 고장 가능성(psd/status.py)으로 바꿨다.
+    2026-11-30: 역 x 부품 x 상태로 묶으면 같은 역·부품이 높음·보통 두 줄로 갈라지고 예상 고장 수도 역 화면과 어긋나서, 역 x 부품
+    한 줄로 바꿨다. 상태 = 그중 가장 급한 것, prob = 가장 높은 곳의 가능성, counts = 상태별 개수, expected = 그 역 그 부품 전체의
+    가능성 합(역 화면 "부품별 상태"와 같은 값).
     """
     stations = {s.id: s.name for s in db.execute(select(Station)).scalars()}
     door_labels = {d.id: d.label for d in db.execute(select(Door)).scalars()}
 
     rep_doors = {r.door_id for r in _repeat_map(db).values() if r.flagged}
-    groups: dict[tuple[int, str, str], list[UnitStatus]] = {}
+    groups: dict[tuple[int, str], list[UnitStatus]] = {}
     for u in all_unit_statuses(db):
-        if u.status == "초록":
-            continue
-        groups.setdefault((u.station_id, u.part_type_code, u.status), []).append(u)
+        groups.setdefault((u.station_id, u.part_type_code), []).append(u)
 
     items = []
-    for (station_id, code, status), units in groups.items():
-        units.sort(key=urgency)
-        first = units[0]
+    for (station_id, code), units in groups.items():
+        flagged = sorted((u for u in units if u.status != "초록"), key=urgency)
+        if not flagged:
+            continue
+        first = flagged[0]
+        counts = {k: sum(1 for u in units if u.status == k) for k in ("빨강", "노랑", "확인_필요")}
         items.append(
             {
                 "station_id": station_id,
                 "station_name": stations[station_id],
                 "part_type_code": code,
                 "part_name": NAME_BY_CODE[code],
-                "status": status,
-                "prob": first.prob,  # 묶음에서 가장 높은 가능성
-                "expected": round(sum(u.prob for u in units), 2),
-                "count": len(units),
+                "status": first.status,  # 가장 급한 상태
+                "prob": first.prob,  # 가장 높은 곳의 가능성
+                "counts": counts,  # 상태별 개수(높음·보통·기록 부족)
+                "count": len(flagged),  # 높음·보통·기록 부족인 개수
+                "total": len(units),
+                "expected": round(sum(u.prob for u in units), 2),  # 그 역 그 부품 전체의 가능성 합 = 역 화면과 같은 값
                 "due": first.due,  # 참고(부품 상세)
                 # 1개뿐이면 화면이 바로 그 부품 상세로 갈 수 있게 id와 위치를 같이 준다
-                "part_id": first.part_id if len(units) == 1 else None,
-                "location": (door_labels[first.door_id] if first.door_id else STATION_WIDE)
-                if len(units) == 1 else None,
-                "doors": [door_labels[u.door_id] for u in units if u.door_id][:40],
-                "repeat": sum(1 for u in units if u.door_id in rep_doors),  # 그중 반복 고장 의심 문 수
+                "part_id": first.part_id if len(flagged) == 1 else None,
+                "location": (door_labels[first.door_id] if first.door_id else STATION_WIDE) if len(flagged) == 1 else None,
+                "doors": [door_labels[u.door_id] for u in flagged if u.door_id][:40],
+                "repeat": sum(1 for u in flagged if u.door_id in rep_doors),  # 그중 반복 고장 의심 문 수
             }
         )
     items.sort(key=lambda x: (RANK[x["status"]], -x["prob"], x["station_id"], x["part_type_code"]))
@@ -1131,6 +1136,54 @@ def budget_plan(year: int | None = None, db: Session = Depends(get_db)):
     if w is not None:
         out["totals"] = {k: {**v, "monthly": [round(sum(v["monthly"]) * x, 1) for x in w]} for k, v in out["totals"].items()}
     return out
+
+
+@app.get("/api/usage-chart")
+def usage_chart(db: Session = Depends(get_db)):
+    """내년 준비 탭의 막대 그래프(2026-11-30): 부품 사용 수(교체 + 단순교체)를 연도별·달별·역별로, 업체·부품까지 나눠.
+
+    actual: 기록의 실제 사용 [연, 월, 역 id, 소분류, 건수] — 화면이 연·달·역으로 묶는다.
+    forecast: 내년 예측(/api/budget-plan과 같은 계산) — 역 x 소분류, 업체 x 소분류 x 달(고장 경향의 달별 비율로 나눔),
+    올해 남은 기간(마지막 기록 날 뒤 ~ 연말) 업체 x 소분류. 평균값이라 소수다.
+    """
+    from psd.stations import VENDORS
+
+    rows = db.execute(
+        select(func.year(ReplacementRecord.replaced_on), func.month(ReplacementRecord.replaced_on), ReplacementRecord.station_id,
+               ReplacementPart.part_type_code, func.count())
+        .join(ReplacementPart, ReplacementPart.record_id == ReplacementRecord.id)
+        .where(ReplacementRecord.action.in_(("full", "partial")))
+        .group_by(func.year(ReplacementRecord.replaced_on), func.month(ReplacementRecord.replaced_on), ReplacementRecord.station_id,
+                  ReplacementPart.part_type_code)
+    ).all()
+    fc = _budget(db, None)
+    w = _month_weights(db)
+    monthly: dict[str, dict[str, list[float]]] = {}
+    rest: dict[str, dict[str, float]] = {}
+    for r in fc["rows"]:
+        for v in VENDORS:
+            b = r["by"][v]
+            m = b["monthly"]
+            if w is not None:
+                m = [sum(m) * x for x in w]
+            monthly.setdefault(v, {})[r["code"]] = [round(x, 2) for x in m]
+            rest.setdefault(v, {})[r["code"]] = b["rest"]["uses"]["mean"]
+    by_station: dict[tuple[int, str], float] = {}
+    for x in fc["by_station"]:
+        by_station[(x["station_id"], x["code"])] = by_station.get((x["station_id"], x["code"]), 0.0) + x["full"] + x["partial"]
+    stations = [{"id": s.id, "name": s.name, "vendor": STATION_BY_ID[s.id].vendor if s.id in STATION_BY_ID else ""}
+                for s in db.execute(select(Station).order_by(Station.id)).scalars() if s.in_service]
+    stations.sort(key=lambda s: STATION_BY_ID[s["id"]].seq if s["id"] in STATION_BY_ID else 999)
+    return {
+        "vendors": list(VENDORS), "data_end": fc["data_end"], "forecast_year": fc["year"], "this_year": date.today().year,
+        "parts": [{"code": p["code"], "name": p["name"]} for p in PART_TYPES], "stations": stations,
+        "actual": [[int(y), int(m), sid, code, int(n)] for y, m, sid, code, n in rows],
+        "forecast": {"by_station": [[sid, code, round(v, 2)] for (sid, code), v in by_station.items()],
+                     "monthly": monthly, "rest": rest},
+        # 막대 위 숫자는 위 카드와 같은 합계로(부품마다 반올림한 값을 더하면 1~2개 어긋난다)
+        "totals": {"next": fc["totals"]["전체"]["next"]["uses"]["mean"],
+                   "this_year": (fc["totals"]["전체"]["this_year_expected"] or {}).get("uses")},
+    }
 
 
 def _month_weights(db: Session) -> list[float] | None:

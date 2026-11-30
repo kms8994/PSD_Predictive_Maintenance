@@ -181,24 +181,31 @@ def test_file_with_only_non_target_rows_says_why_nothing_was_read():
         parse_upload(_xlsx([_row(**{"장애부위②(소분류)": "UPS", "출입문": "", "승강장 선로": ""})]))
 
 
-def test_guide_rail_is_written_back_as_sliding_door():
-    """내려받기는 양식 표기 그대로: 가이드레일 기록은 '가동문' + 원래 장애내용으로 쓰고, 다시 읽으면 가이드레일."""
+def test_guide_rail_is_written_as_guide_rail():
+    """내려받기는 '도어 장애 / 가이드레일'로 쓴다(2026-11-29 — 가동문이라 쓰지 않음). 다시 읽어도 가이드레일."""
     from psd.catalog import TAXONOMY
 
     symptom = TAXONOMY.by_code("GUIDE").symptoms[1]
     row = record_row(day=date(2026, 1, 15), station="부전", reason="fail", unit_code="GUIDE", action="adjust", side="D",
                      door_no="2-3", symptom=symptom)
-    assert (row["장애부위①(대분류)"], row["장애부위②(소분류)"], row["장애내용①"]) == ("도어 장애", "가동문", symptom)
-    assert parse_upload(_xlsx([row])).rows[0].unit_code == "GUIDE"
+    assert (row["장애부위①(대분류)"], row["장애부위②(소분류)"], row["장애내용①"]) == ("도어 장애", "가이드레일", symptom)
+    r = parse_upload(_xlsx([row])).rows[0]
+    assert (r.unit_code, r.warnings) == ("GUIDE", [])
 
 
-def test_download_lists_offer_the_whole_form_not_only_targets():
-    """현장은 한 파일에 모든 장애를 적는다 — 드롭다운은 양식 소분류 전체(가이드레일은 양식에 없어 빠짐)."""
+def test_unknown_unit_name_is_an_error_not_a_silent_skip():
+    """건너뛰는 건 분류표 skip에 적힌 소분류뿐 — 오타는 멈춰서 알려 준다."""
+    with pytest.raises(ExcelFormatError, match="장애부위②"):
+        parse_upload(_xlsx([_row(**{"장애부위②(소분류)": "모타엔코더"})]))
+
+
+def test_download_lists_offer_only_targets():
+    """드롭다운은 예측 대상만(2026-11-29). 가이드레일은 그 이름으로, 가동문·UPS 같은 나머지는 없다."""
     from openpyxl import load_workbook
 
     from psd.catalog import TAXONOMY
 
     wb = load_workbook(BytesIO(rows_to_excel_bytes([])))
     col = [c.value for c in wb["목록"]["C"][1:] if c.value]
-    assert col == [u.name for u in TAXONOMY.form_units]
-    assert "가이드레일" not in col and "UPS" in col
+    assert col == [u.name for u in TAXONOMY.units]
+    assert "가이드레일" in col and "UPS" not in col and "가동문" not in col

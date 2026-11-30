@@ -62,22 +62,30 @@ def test_part_detail_observatory_is_a_real_aws_station_name():
 # ---------- 2026-10-27: 관리 현황(교체 예정 목록, 최근 교체 기록) ----------
 
 
-def test_work_items_are_high_mid_and_record_shortage_groups_most_urgent_first():
-    """2026-11-28: 챙길 목록 = 6개월 고장 가능성이 높음·보통(+기록 부족)인 부품을 역 x 부품 x 상태로 묶은 것, 높은 순."""
+def test_work_items_are_one_row_per_station_part_most_urgent_first():
+    """2026-11-30: 챙길 목록 = 높음·보통·기록 부족인 부품이 있는 역 x 부품 한 줄, 가장 급한 상태·가장 높은 가능성 순.
+    같은 역·부품이 두 줄로 갈라지지 않고, 예상 고장 수는 역 화면 "부품별 상태"와 같다."""
     from psd.status import RANK
 
     data = client.get("/api/work-items").json()
     items = data["items"]
     assert data["part_count"] == sum(x["count"] for x in items)
+    assert len({(x["station_id"], x["part_type_code"]) for x in items}) == len(items)
     assert all(x["status"] != "초록" for x in items)
     keys = [(RANK[x["status"]], -x["prob"]) for x in items]
     assert keys == sorted(keys)
     for x in items:
         assert (x["part_id"] is not None) == (x["count"] == 1)
-        assert 0 <= x["prob"] <= 1 and x["prob"] * x["count"] >= x["expected"] - 0.01  # 가장 높은 가능성 x 개수 ≥ 합(합은 소수 둘째 자리 반올림)
+        assert sum(x["counts"].values()) == x["count"] <= x["total"]
+        assert x["counts"][x["status"]] >= 1
+        assert 0 <= x["prob"] <= 1 and x["prob"] * x["total"] >= x["expected"] - 0.01
         assert 0 <= x["repeat"] <= x["count"]
     counts = client.get("/api/stations").json()["totals"]
-    assert sum(x["count"] for x in items if x["status"] == "빨강") == counts["빨강"]
+    for k in ("빨강", "노랑", "확인_필요"):
+        assert sum(x["counts"][k] for x in items) == counts[k]
+    one = items[0]
+    st = client.get(f"/api/stations/{one['station_id']}").json()["parts"][one["part_type_code"]]
+    assert st["expected"] == one["expected"] and st["prob"] == one["prob"]
 
 
 def test_stations_data_quality_counts_parts_without_records():
@@ -435,6 +443,7 @@ def test_analysis_stations_ranking_adds_up_and_filters():
     ratios = [s["ratio"] for s in r["stations"]]
     assert ratios == sorted(ratios, reverse=True)
     assert {e["bundle"] for e in r["explain"]} >= {"humid", "heat", "cold", "wind"}
+    assert r["coast"]["estimated"] and r["coast"]["coastal"] and r["coast"]["overall"]["obs"] == r["total_obs"]  # 바닷가 비교(2026-11-29)
     summer = client.get("/api/analysis/stations?season=여름&daytype=weekend").json()
     assert summer["total_obs"] <= r["total_obs"]
     assert client.get("/api/analysis/stations?code=NOPE").status_code == 400
@@ -449,6 +458,28 @@ def test_analysis_station_and_when_shapes():
     assert [m["obs"] for m in w["by_month"] if m["key"] != 7] == [0] * 11
     assert len(w["heatmap"]) == len(client.get("/api/analysis/stations").json()["stations"])
     assert client.get("/api/analysis/stations/99999").status_code == 404
+
+
+def test_usage_chart_actuals_match_records_and_forecast_matches_budget():
+    """내년 준비 막대 그래프(2026-11-30): 기록의 교체·단순교체 수가 그대로, 내년 예측은 /api/budget-plan과 같은 합계."""
+    from collections import Counter
+
+    u = client.get("/api/usage-chart").json()
+    assert u["actual"] and all(n > 0 for *_, n in u["actual"])
+    assert {s["vendor"] for s in u["stations"]} <= {*u["vendors"], ""}
+    # 기록 수와 맞나: 교체 기록 목록에서 조치가 교체·단순교체인 건수(부품 하나씩)
+    per_year = Counter()
+    for y, _m, _sid, _code, n in u["actual"]:
+        per_year[y] += n
+    total_uses = sum(per_year.values())
+    recs = client.get("/api/replacement-records?limit=1&action=full").json()["total"] + client.get("/api/replacement-records?limit=1&action=partial").json()["total"]
+    assert total_uses >= recs  # 한 기록에 부품이 여럿이면 더 많다
+    plan = client.get("/api/budget-plan").json()
+    nxt = plan["totals"]["전체"]["next"]["uses"]["mean"]
+    assert u["forecast_year"] == plan["year"] and u["totals"]["next"] == nxt
+    by_station = sum(x[2] for x in u["forecast"]["by_station"])
+    monthly = sum(sum(arr) for m in u["forecast"]["monthly"].values() for arr in m.values())
+    assert abs(by_station - nxt) < 2 and abs(monthly - nxt) < 3  # 부품마다 반올림한 값의 합
 
 
 def test_budget_plan_vendors_add_up_and_export_has_a_sheet_per_scope():

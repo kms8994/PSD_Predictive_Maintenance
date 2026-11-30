@@ -21,6 +21,7 @@
 - 역 날씨는 AWS 지점 7곳뿐이라(역 24개가 7개 날씨를 나눠 씀) 역 사이 날씨 차이로 잰 영향은 범위가 넓다. 날씨 영향은 같은 역의
   시기별 차이에서 더 잘 보인다(설계 0장).
 - 역 구조(지하·고가 등) 값이 역환경 파일에 들어오면 역 순위 설명에 함께 쓴다(지금은 비어 있음).
+- 바다·하천 가까운 역 vs 아닌 역 비교(coast_compare, 2026-11-29): 현장 의견 확인용. 구분은 역 목록의 추정값이고 모델엔 안 넣는다.
 - 모두 더미(숨은 정답이 있는 가상 기록) 기준 결과다.
 """
 from __future__ import annotations
@@ -414,7 +415,7 @@ def station_ranking(panel: Panel, cm: np.ndarray, dm: np.ndarray) -> dict:
                         "verdict": verdict(r),
                         "top": [panel.station_names[panel.station_ids[i]] for i in np.argsort(-prof)[:3]]})
     explain += _env_explain(panel, obs, exp)
-    return {"stations": rows, "shrink": round(k, 1), "explain": explain, "total_obs": int(obs.sum()), "total_exp": round(float(exp.sum()), 1),
+    return {"stations": rows, "shrink": round(k, 1), "explain": explain, "coast": coast_compare(panel, cm, dm), "total_obs": int(obs.sum()), "total_exp": round(float(exp.sum()), 1),
             "weather_points": len({tuple(np.round(panel.weather["humid"][i, :50], 6)) for i in range(len(panel.station_ids))})}
 
 
@@ -439,6 +440,46 @@ def _env_explain(panel: Panel, obs: np.ndarray, exp: np.ndarray) -> list[dict]:
             r = poisson_rr(obs[known], exp[known], x[known])
             out.append({"bundle": f"env:{f.name}", "label": f"{f.name} = {cat}", **{kk: (round(v, 3) if isinstance(v, float) and np.isfinite(v) else None)
                         for kk, v in r.items()}, "verdict": verdict(r), "kind": "env"})
+    return out
+
+
+COAST_MIN_OBS = 20  # 부품별 바닷가 비교: 고장이 이보다 적은 부품은 재지 않는다
+
+
+def coast_compare(panel: Panel, cm: np.ndarray, dm: np.ndarray) -> dict:
+    """현장 의견 "지역보다 바닷가 인접 여부가 갈린다"(2026-11-27) 확인: 바다·하천 가까운 역 vs 아닌 역의 고장 비율 비교.
+
+    구분은 역 목록의 '바다·하천 인접(추정)' 칸(공개 지도로 추정, 코레일 확인 전)이다. 비교만 하고 모델 계산엔 넣지 않는다 —
+    날씨는 역마다 가까운 AWS 지점 실측 습도로 이미 들어가 있어, 넣으면 "바닷가 = 습함"을 두 번 센다(psd/cycle.py 2026-10-25).
+    그래서 이 비율에는 습도 차이와 바닷가의 다른 것(염분 등)이 함께 들어 있다. 역 단위 포아송(과산포 보정)으로 범위를 낸다.
+    """
+    from psd.catalog import CODE_TO_NAME
+    from psd.stations import STATION_BY_ID
+
+    near = np.array([bool(getattr(STATION_BY_ID.get(sid), "near_water", False)) for sid in panel.station_ids])
+    out = {"coastal": [panel.station_names[s] for s, n in zip(panel.station_ids, near) if n],
+           "inland": [panel.station_names[s] for s, n in zip(panel.station_ids, near) if not n], "estimated": True}
+    if near.sum() < 3 or (~near).sum() < 3:
+        return {**out, "overall": None, "parts": []}
+
+    def compare(obs: np.ndarray, exp: np.ndarray) -> dict:
+        r = poisson_rr(obs, exp, near.astype(float))  # x = 0/1이라 rr = 바닷가 쪽 ÷ 아닌 쪽
+        ratio = lambda m: float(obs[m].sum() / exp[m].sum()) if exp[m].sum() > 0 else math.nan  # noqa: E731
+        return {"rr": r["rr"], "lo": r["lo"], "hi": r["hi"], "verdict": verdict(r), "obs": int(obs.sum()),
+                "coastal_ratio": ratio(near), "inland_ratio": ratio(~near),
+                "coastal_obs": int(obs[near].sum()), "inland_obs": int(obs[~near].sum())}
+
+    O, E = _sel(panel, cm)
+    out["overall"] = compare(O[:, dm].sum(axis=1), E[:, dm].sum(axis=1))
+    parts = []
+    for c in np.flatnonzero(cm):
+        obs, exp = panel.O[:, c, :][:, dm].sum(axis=1, dtype=np.float64), panel.E[:, c, :][:, dm].sum(axis=1, dtype=np.float64)
+        if obs.sum() < COAST_MIN_OBS:
+            continue
+        parts.append({"code": panel.codes[c], "name": CODE_TO_NAME.get(panel.codes[c], panel.codes[c]), **compare(obs, exp)})
+    parts.sort(key=lambda x: -(x["rr"] if np.isfinite(x["rr"]) else 0))
+    out["parts"] = parts
+    out["thin"] = int(sum(1 for c in np.flatnonzero(cm) if panel.O[:, c, :][:, dm].sum() < COAST_MIN_OBS))
     return out
 
 
