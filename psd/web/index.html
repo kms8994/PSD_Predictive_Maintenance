@@ -428,6 +428,9 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .fdet > summary .anh { font-weight: 700; }
 .fdet > summary { margin: 14px 0 6px; }
 .fgh { margin: 12px 0 4px; font-size: 0.88rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.stcols svg { width: 100%; height: auto; display: block; }
+.stcols .hit { cursor: pointer; outline: none; }
+.stcols .hit:hover rect:first-child, .stcols .hit:focus-visible rect:first-child { fill: var(--accent-soft); }
 /* 역 × 부품 × 날씨 + 섞는 기준(2026-11-30) */
 .pwtable td.pwc { min-width: 58px; }
 .pww { display: inline-block; width: 48px; height: 6px; border-radius: 3px; background: var(--gray-soft); vertical-align: middle; overflow: hidden; }
@@ -1664,6 +1667,33 @@ details.more[open] > summary { margin-bottom: 10px; }
     }
     bind();
   }
+  // 역별 고장 가로 그래프(2026-11-30): 노선 순서대로 역마다 막대, 가운데 선 = 평소. 위 = 많음(빨강), 아래 = 적음(초록).
+  // 로그 눈금(표의 막대와 같은 양 끝 lim). 판정이 확실한 역만 진하게, 세로 가는 선 = 80% 범위. 막대를 누르면 그 역
+  function stationCols(stations, selSt, lim) {
+    const list = [...stations].sort((a, b) => a.station_id - b.station_id);
+    const W = 1100, H = 270, L = 46, R = 8, T = 22, B = 74, ph = H - T - B, n = list.length, bw = (W - L - R) / n, mid = T + ph / 2;
+    const LL = Math.log(Math.max(lim, 1.01));
+    const y = v => v == null || !isFinite(v) || v <= 0 ? mid : mid - Math.max(-1, Math.min(1, Math.log(v) / LL)) * ph / 2;
+    const cols = list.map((s, i) => {
+      const cx = L + bw * (i + 0.5), w = Math.min(26, bw * 0.62), r = s.ratio, yr = y(r);
+      const sure = s.verdict === "잦음" || s.verdict === "드묾", col = r >= 1 ? "var(--red)" : "var(--green)";
+      const rng = s.lo != null && s.hi != null ? `<line x1="${cx}" x2="${cx}" y1="${y(s.hi)}" y2="${y(s.lo)}" stroke="var(--ink)" stroke-width="1" opacity=".3"/>` : "";
+      const val = `<text class="ax" x="${cx}" y="${r >= 1 ? yr - 5 : yr + 13}" text-anchor="middle"${sure ? ' style="font-weight:700;fill:var(--ink)"' : ""}>${xr(r).replace("평소", "0%")}</text>`;
+      const name = `<text class="lab" transform="translate(${cx + 4},${T + ph + 26}) rotate(-45)" text-anchor="end"${s.station_id === selSt ? ' style="font-weight:700"' : ""}>${esc(s.station_name)}</text>`;
+      const tip = `${s.station_name} · 평소 대비 ${xr(r)} · ${VERDICT[s.verdict] ? VERDICT[s.verdict][0] : s.verdict} · ${tipOf(s)}`;
+      return `<g class="hit" data-an-st="${s.station_id}" tabindex="0" role="button" aria-label="${esc(tip)}"><title>${esc(tip)}</title>
+        <rect x="${L + bw * i}" y="${T}" width="${bw}" height="${ph}" fill="${s.station_id === selSt ? "var(--accent-soft)" : "transparent"}"/>
+        <rect x="${cx - w / 2}" y="${Math.min(yr, mid)}" width="${w}" height="${Math.max(1, Math.abs(yr - mid))}" rx="2" fill="${col}" opacity="${sure ? 0.9 : 0.45}"/>${rng}${val}${name}</g>`;
+    }).join("");
+    const pctLab = v => (v >= 1 ? "+" : "−") + Math.round(Math.abs(v - 1) * 100) + "%";
+    const axis = `<line class="grid" x1="${L}" x2="${W - R}" y1="${mid}" y2="${mid}" style="stroke:var(--muted);stroke-width:1.5"/>
+      <text class="ax" x="${L - 6}" y="${mid + 4}" text-anchor="end">평소</text>
+      <text class="ax" x="${L - 6}" y="${T + 8}" text-anchor="end">${pctLab(lim)}</text>
+      <text class="ax" x="${L - 6}" y="${T + ph}" text-anchor="end">${pctLab(1 / lim)}</text>
+      <text class="ax" x="${L + 2}" y="${T - 6}">▲ 많음</text>`;
+    return `<div class="stcols"><svg class="lc" viewBox="0 0 ${W} ${H}" role="img" aria-label="역별 고장 — 노선 순서, 평소 대비">${axis}${cols}
+      <text class="ax" x="${L + 2}" y="${T + ph - 4}">▼ 적음</text></svg></div>`;
+  }
   async function vAnalysis() {
     const pwQs = (() => { const q = new URLSearchParams(anQs().slice(1)); if (view.ast) q.set("st", view.ast); const s = q.toString(); return s ? "?" + s : ""; })();
     const [meta, rank, pw] = await Promise.all([api("/api/analysis/meta"), api("/api/analysis/stations" + anQs()),
@@ -1733,8 +1763,11 @@ details.more[open] > summary { margin-bottom: 10px; }
       ${filters}
       ${conclusions}
       <div class="panel">
-        <div class="headrow"><h3>역별 고장</h3><span class="small muted">줄을 누르면 그 역 자세히 · 숫자에 마우스를 올리면 범위·건수</span></div>
+        <div class="headrow"><h3>역별 고장</h3><span class="small muted">노선 순서 · 진한 막대 = 확실한 차이 · 막대를 누르면 그 역</span></div>
+        ${stationCols(rank.stations, st, maxR)}
+        <details class="more"><summary class="small">표로 보기</summary>
         <div class="scroll"><table class="ptable antable"><thead><tr><th>순위</th><th>역</th><th>평소 대비</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th></tr></thead><tbody>${rows}</tbody></table></div>
+        </details>
         <details class="more"><summary class="small">역의 날씨로 설명하면(자세히)</summary>
           <p class="small muted">그 날씨가 다른 역보다 한 단계(1 표준편차) 높은 역은 고장이 평소보다 얼마나 많은가. 역 날씨는 기상 관측소 ${rank.weather_points}곳뿐이라 범위가 넓습니다 — 아래 "언제"의 같은 역 시기별 비교가 더 정확합니다. ${meta.env_filled ? "" : "역 구조·외기 노출은 역환경 파일이 비어 있어 아직 쓰지 않았습니다."}</p>
           <div class="scroll"><table class="ptable antable"><thead><tr><th>날씨</th><th>평소 대비</th><th>판정</th></tr></thead><tbody>${explain}</tbody></table></div>
