@@ -507,7 +507,6 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .antable td, .antable th { white-space: nowrap; }
 .antable tr[aria-selected="true"] { background: var(--accent-soft); }
 .rbar { display: block; }
-.heat .hcell { min-width: 44px; font-size: 0.8rem; }
 /* 장애부위별 상태 → 부품 전체 표(2026-11-27) */
 .xwrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .xtable { min-width: 640px; }
@@ -603,7 +602,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     <span class="badge" aria-hidden="true">동해</span><h1>스크린도어 교체 관리</h1>
     <span class="asof" id="asof"></span>
     <nav class="tabs" role="tablist">
-      <button class="tab" id="tab-home" role="tab" aria-selected="true">챙길 것</button>
       <button class="tab" id="tab-route" role="tab" aria-selected="false">역</button>
       <button class="tab" id="tab-plan" role="tab" aria-selected="false">내년 준비</button>
       <button class="tab" id="tab-analysis" role="tab" aria-selected="false">고장 경향</button>
@@ -789,17 +787,8 @@ details.more[open] > summary { margin-bottom: 10px; }
         if (v.ast) q.set("st", v.ast);
         if (v.apart) q.set("part", v.apart);
         break;
-      case "work":
-        path = "/work";
-        if (v.h) q.set("h", v.h);
-        if (v.fst) q.set("st", v.fst);
-        if (v.fpart) q.set("part", v.fpart);
-        break;
       default:
-        path = "/home";
-        if (v.hs) q.set("s", v.hs);
-        if (v.hst) q.set("st", v.hst);
-        if (v.hpart) q.set("part", v.hpart);
+        path = "/route";
     }
     if (v.open) q.set("open", v.open);
     const qs = q.toString();
@@ -813,26 +802,12 @@ details.more[open] > summary { margin-bottom: 10px; }
   }
   const baseKey = v => encodeView({ ...v, open: undefined });
   function decodeBase() {
-    const h = location.hash.slice(1) || "/home";
+    const h = location.hash.slice(1) || "/route";
     const [path, qs] = h.split("?");
     const q = new URLSearchParams(qs || "");
     const parts = path.split("/").filter(Boolean);  // 없앤 화면(주기 근거 #/lab/…, #/sample)의 예전 주소는 현황으로 간다
     try {
       switch (parts[0]) {
-        case "home": {
-          const v = { name: "home" };
-          if (STATE[q.get("s")]) v.hs = q.get("s");
-          if (q.get("st")) v.hst = Number(q.get("st"));
-          if (q.get("part")) v.hpart = q.get("part");
-          return v;
-        }
-        case "work": {
-          const v = { name: "work" };
-          if (q.get("h")) v.h = Number(q.get("h"));
-          if (q.get("st")) v.fst = Number(q.get("st"));
-          if (q.get("part")) v.fpart = q.get("part");
-          return v;
-        }
         case "route":
           return q.get("v") === "grid" ? { name: "route", grid: true } : { name: "route" };
         case "records": {
@@ -878,10 +853,10 @@ details.more[open] > summary { margin-bottom: 10px; }
           return { name: "plan", tscope: q.get("t") || q.get("scope") || undefined, trow: q.get("r") || undefined, bmode: q.get("m") || undefined, byear: Number(q.get("y")) || undefined };  // 예전 주소(span=12m·3y·5y·budget, #/volume)도 여기로
         }
       }
-    } catch (e) { /* 잘못된 주소면 현황 화면으로 */ }
-    return { name: "home" };
+    } catch (e) { /* 잘못된 주소(예전 #/home·#/work 포함)면 역 화면으로 */ }
+    return { name: "route" };
   }
-  let view = { name: "home" }, suppressHash = false;
+  let view = { name: "route" }, suppressHash = false;
   function go(v) {
     if (v.name === "part") { openPart(v.partId); return; }
     const keep = v.keep;
@@ -903,7 +878,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     render();
     if (!nv.keep) window.scrollTo(0, 0);
   });
-  document.getElementById("tab-home").onclick = () => go({ name: "home" });
   document.getElementById("tab-route").onclick = () => go({ name: "route" });
   document.getElementById("tab-plan").onclick = () => go({ name: "plan" });
   document.getElementById("tab-records").onclick = () => go({ name: "records" });
@@ -931,13 +905,13 @@ details.more[open] > summary { margin-bottom: 10px; }
   systemDark.addEventListener("change", showTheme);
   showTheme();
 
-  const TAB_OF = { home: "home", work: "home", route: "route", station: "route", part: "route", plan: "plan", records: "records", analysis: "analysis", model: "ai" };
+  const TAB_OF = { route: "route", station: "route", part: "route", plan: "plan", records: "records", analysis: "analysis", model: "ai" };
   // 화면을 빨리 바꾸면 먼저 시작한 느린 화면이 나중에 끝나 새 화면을 덮었다. 가장 최근 것만 그린다
   let renderSeq = 0;
   async function render() {
     const my = ++renderSeq;
     const tab = TAB_OF[view.name];
-    ["home", "route", "plan", "records", "analysis", "ai"].forEach(t => document.getElementById("tab-" + t).setAttribute("aria-selected", String(t === tab)));
+    ["route", "plan", "records", "analysis", "ai"].forEach(t => document.getElementById("tab-" + t).setAttribute("aria-selected", String(t === tab)));
     tipEl.hidden = true;
     // 같은 화면을 다시 그릴 때(keep: 방향 바꾸기·거르기·쪽 넘기기 등)는 "불러오는 중…"으로 비우지 않고, 다 그린 뒤
     // 스크롤 위치(창·역 목록·문 줄 가로 스크롤)를 되돌린다 — 비웠다 채우면 화면이 위아래로 튀었다(2026-11-02)
@@ -962,7 +936,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         view = { name: "station", st: pp.part.station_id, ...(pp.part.door_id ? { door: pp.part.door_id } : {}), open: view.partId };
         history.replaceState(null, "", encodeView(view));
       }
-      const html = await ({ home: vHome, work: vWork, route: vRoute, records: vRecords, analysis: vAnalysis, model: vModel, station: vStation, plan: vPlan }[view.name])();
+      const html = await ({ route: vRoute, records: vRecords, analysis: vAnalysis, model: vModel, station: vStation, plan: vPlan }[view.name])();
       if (my !== renderSeq) return;
       app.innerHTML = html;
       bind();
@@ -1028,8 +1002,6 @@ details.more[open] > summary { margin-bottom: 10px; }
       app.querySelector("#route-empty").hidden = shown > 0;
       app.querySelector("#route-empty-q").textContent = q;
     });
-    const hw = app.querySelector("#home-work");
-    if (hw) setupHomeWork(hw);
     const ps = app.querySelector("#partsum");
     if (ps) setupPartSummary(ps);
     const an = app.querySelector("#analysis");
@@ -1107,91 +1079,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     const c = s.counts;
     return c.빨강 ? "r" : c.노랑 ? "y" : "";  // 기록 부족은 노선도에 칠하지 않는다(거의 모든 역에 있어 묻힌다)
   }
-  // 여러 문이 묶인 줄은 그 역의 "문 목록"을 펼친 채로 연다(어느 문인지 바로 보이게)
-  const workTarget = x => x.part_id ? { name: "part", partId: x.part_id } : { name: "station", st: x.station_id, plist: x.part_type_code };
-  // 한 줄 = 역 x 부품(2026-11-30). 상태별 개수(counts)로 거르고 센다 — 높음·보통이 섞인 줄은 둘 다에 걸린다
-  const hitN = (x, hs) => hs ? x.counts[hs] : x.counts.빨강 + x.counts.노랑;
-  const partsOf = (xs, hs) => xs.reduce((a, x) => a + hitN(x, hs), 0);
-  // 챙길 것 표 한 줄: 상태 · 역 · 부품 · 어디(문 N개: 높음 a · 보통 b) · 가장 높은 곳의 가능성 · 6개월 예상 고장
-  function homeRow(x) {
-    const mix = [["빨강", "높음"], ["노랑", "보통"], ["확인_필요", "기록 부족"]].filter(([k]) => x.counts[k]).map(([k, l]) => `${l} ${x.counts[k]}`).join(" · ");
-    const where = x.count > 1 ? `문 ${x.count}개 <span class="small muted">(${mix})</span>` : esc(x.location);
-    const rep = x.repeat ? ` <span class="pill s-rep" title="이 중 반복 고장 의심 문 ${x.repeat}곳 — 부품보다 문 자체(설치·정렬)를 함께 점검할 후보">↻ ${x.repeat}</span>` : "";
-    const exp = x.expected >= 0.95 ? `약 ${Math.round(x.expected)}건` : "1건 미만";
-    return `<tr tabindex="0" data-r="${x.counts.빨강}" data-y="${x.counts.노랑}" data-c="${x.counts.확인_필요}" data-st="${x.station_id}" data-p="${x.part_type_code}" ${goAttr(workTarget(x))}><td>${pill(x.status)}</td><td><b>${esc(x.station_name)}</b></td><td>${esc(x.part_name)}${rep}</td><td class="opt">${where}</td><td class="num"><b>${pct(x.prob)}</b></td><td class="num opt muted">${exp}</td></tr>`;
-  }
-  const HOME_ROWS = 25;
-  const HOME_SEGS = [["", "높음·보통"], ["빨강", "높음"], ["노랑", "보통"], ["확인_필요", "기록 부족"]];
-  const homeHit = (x, hs) => hitN(x, hs) > 0;
-  // 상태·역·부품 거르기는 화면을 다시 받지 않고 줄만 숨긴다. 고른 값은 주소에도 남겨 상세에 갔다가 뒤로 오면 그대로 보이게 한다
-  function setupHomeWork(box) {
-    const rows = [...box.querySelectorAll("tbody tr")];
-    const st = box.querySelector("#h-st"), part = box.querySelector("#h-part");
-    const limit = box.dataset.all ? Infinity : HOME_ROWS;
-    const apply = () => {
-      let n = 0;
-      rows.forEach(tr => {
-        const c = { 빨강: +tr.dataset.r, 노랑: +tr.dataset.y, 확인_필요: +tr.dataset.c };
-        const hit = hitN({ counts: c }, view.hs) > 0 && (!view.hst || tr.dataset.st === String(view.hst)) && (!view.hpart || tr.dataset.p === view.hpart);
-        if (hit) n++;
-        tr.hidden = !hit || n > limit;
-      });
-      box.querySelector("#h-empty").hidden = n > 0;
-      const more = box.querySelector("#h-more");
-      if (more) {
-        more.hidden = n <= limit;
-        more.querySelector("span").textContent = `처음 ${limit}줄만 보여 줍니다(전체 ${n}줄). `;
-      }
-      box.querySelectorAll("[data-hs]").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.hs || undefined) === view.hs)));
-      history.replaceState(null, "", encodeView(view));
-    };
-    box.querySelectorAll("[data-hs]").forEach(b => b.addEventListener("click", () => { view.hs = b.dataset.hs || undefined; apply(); }));
-    st.addEventListener("change", () => { view.hst = Number(st.value) || undefined; apply(); });
-    part.addEventListener("change", () => { view.hpart = part.value || undefined; apply(); });
-    apply();
-  }
-  function workList(wi, data, all) {
-    const items = wi.items;
-    const opened = data.stations.filter(s => s.in_service);
-    const segs = HOME_SEGS.map(([s, l]) => [s, l, partsOf(items, s)]).filter(([s, , n]) => !s || n);
-    return `<div id="home-work" ${all ? 'data-all="1"' : ""} style="display:flex;flex-direction:column;gap:12px;min-width:0">
-        <div class="filters">
-          <div class="seg" role="group" aria-label="상태로 거르기">${segs.map(([s, l, n]) => `<button type="button" class="segbtn" data-hs="${s}" aria-pressed="false">${l} <span class="num">${n.toLocaleString()}개</span></button>`).join("")}</div>
-          <select id="h-st" aria-label="역으로 거르기"><option value="">모든 역</option>${opened.map(s => `<option value="${s.id}" ${s.id === view.hst ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
-          <select id="h-part" aria-label="부품으로 거르기"><option value="">모든 부품</option>${PART_TYPES.map(p => `<option value="${p.code}" ${p.code === view.hpart ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
-        </div>
-        <div class="scroll"><table class="wtable"><thead><tr><th>상태</th><th>역</th><th>부품</th><th class="opt">어디</th><th title="문이 여럿이면 그중 가장 높은 문의 값">6개월 안 고장 가능성<br><span class="small muted" style="font-weight:400">가장 높은 곳</span></th><th class="opt" title="그 역 그 부품 전체의 가능성을 더한 값 — 몇 건쯤 날지. 역 화면과 같은 값">6개월 예상 고장<br><span class="small muted" style="font-weight:400">그 역 그 부품 전체</span></th></tr></thead>
-          <tbody>${items.map(homeRow).join("")}</tbody></table></div>
-        <div class="items-empty" id="h-empty" hidden><b>고른 조건에 해당하는 부품이 없습니다.</b></div>
-        ${all ? "" : `<p class="small muted" id="h-more" hidden><span></span><button class="linkbtn" style="padding:0" ${goAttr({ name: "work" })}>전체 보기 ›</button></p>`}
-      </div>`;
-  }
-  async function vHome() {
-    const [wi, data] = await Promise.all([api("/api/work-items"), api("/api/stations")]);
-    const live = data.stations.filter(s => s.in_service);
-    const t = data.totals, exp6 = live.reduce((a, s) => a + (s.expected || 0), 0);
-    const map = `<section class="map" aria-label="노선 상태">
-        <div class="map-head"><h3>노선 상태</h3></div>
-        <div class="map-scroll"><div class="rail">${data.stations.map(s => {
-          const d = stationDot(s);
-          const label = !s.in_service ? "개통 전" : d === "r" ? "높음 있음" : d === "y" ? "보통 있음" : "낮음";
-          const lab = s.name + " · " + label + (s.repeat_doors ? ` · 반복 고장 의심 문 ${s.repeat_doors}곳` : "");
-          return `<button class="stn ${d && d !== "x" ? "hl" : ""}" ${goAttr({ name: "station", st: s.id })} aria-label="${esc(lab)}" title="${esc(lab)}"><span class="dot ${d}"></span><span class="nm">${esc(s.name)}</span></button>`;
-        }).join("")}</div></div>
-        <div class="maplegend"><span><i style="background:color-mix(in srgb, var(--red) 82%, var(--surface))"></i>고장 가능성 높은 부품 있음</span><span><i style="background:color-mix(in srgb, var(--amber-dot) 82%, var(--surface))"></i>보통 있음</span><span><i style="border:3px solid var(--map-line)"></i>낮음</span>${data.stations.some(s => !s.in_service) ? `<span><i style="border:2px dashed var(--line)"></i>개통 전</span>` : ""}</div>
-      </section>`;
-    const cards = `<section class="scards">
-        <div class="scard"><span class="lab">${pill("빨강")} 고장 가능성 ${pct(STATUS_DEFAULT.high_prob)} 이상</span><span class="big">${t.빨강.toLocaleString()}<small>개 부품</small></span><span class="sub">먼저 점검하거나 예비품을 챙길 것</span></div>
-        <div class="scard"><span class="lab">${pill("노랑")} ${pct(STATUS_DEFAULT.mid_prob)} 이상</span><span class="big">${t.노랑.toLocaleString()}<small>개 부품</small></span><span class="sub">다음 정기 점검 때 같이 볼 것</span></div>
-        <div class="scard"><span class="lab">앞으로 6개월 예상 고장</span><span class="big">약 ${Math.round(exp6).toLocaleString()}<small>건 · 노선 전체</small></span><span class="sub">부품마다 가능성을 더한 값 · 자세한 건 <button class="linkbtn" style="padding:0" ${goAttr({ name: "plan" })}>내년 준비 ›</button></span></div>
-      </section>`;
-    return `<section class="view">
-      ${map}
-      <div><h2 style="margin:0">앞으로 6개월 챙길 것</h2><p class="small muted" style="margin:4px 0 0">고장 기록과 날씨로 배운 수명으로, 지금 나이까지 버틴 부품이 앞으로 6개월 안에 고장 날 가능성을 냈습니다. 높은 순서입니다. 지금은 <b>더미 데이터</b> 결과입니다.</p></div>
-      ${cards}
-      ${workList(wi, data, false)}
-    </section>`;
-  }
 
   // 반복 고장 의심 문(psd/repeat.py): 건수만 보면 절반이 넘는 문이 걸려서, 같은 역 다른 문 평균과 비교해
   // 우연이라 보기 어려운 문만 보여 준다. 판정 기준은 API가 준 값을 그대로 적는다
@@ -1209,16 +1096,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     return `<div class="repnote on"><b>↻ 반복 고장 의심 문</b> — 최근 ${y}년 고장 ${r.failures}건, ${peerText(r)}입니다.
         부품을 바꿔도 이 문에서 다시 고장 나는지, 문 자체(설치·정렬·주변 환경)를 함께 점검할 후보입니다.
         <span class="small muted" style="display:block;margin-top:4px">고장 부품: ${parts} · 마지막 고장 ${dotDate(r.last)} · ${repeatRuleText(d.repeat_rule)}</span></div>`;
-  }
-  // ---------- 챙길 것 전체("전체 보기") ----------
-  async function vWork() {
-    const [wi, data] = await Promise.all([api("/api/work-items"), api("/api/stations")]);
-    return `<section class="view">
-      <nav class="crumbs"><button ${goAttr({ name: "home" })}>챙길 것</button><span>›</span><span>전체</span></nav>
-      <h2>앞으로 6개월 챙길 것 — 전체</h2>
-      ${legend(data.totals.확인_필요)}
-      ${workList(wi, data, true)}
-    </section>`;
   }
 
   // ---------- 역 목록 ----------
@@ -1460,12 +1337,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     const xr0 = x(r), bx = Math.min(H, xr0), bw = Math.abs(xr0 - H);
     return `<svg class="rbar" viewBox="0 0 ${W} 14" width="${W}" height="14" aria-hidden="true"><rect x="${bx}" y="4" width="${bw}" height="6" rx="1" fill="${col}" opacity="0.6"/>${lo != null && hi != null ? `<line x1="${x(lo)}" x2="${x(hi)}" y1="7" y2="7" stroke="var(--ink)" stroke-width="1.2" opacity="0.7"/>` : ""}<line x1="${H}" x2="${H}" y1="0" y2="14" stroke="var(--muted)" stroke-width="1.5"/></svg>`;
   }
-  function heatCell(r) {
-    if (r == null) return `<td class="num muted">-</td>`;
-    const a = Math.min(1, Math.abs(r - 1) / 0.6) * 0.75;
-    const bg = r >= 1 ? `rgba(220,38,38,${a.toFixed(2)})` : `rgba(37,99,235,${a.toFixed(2)})`;
-    return `<td class="num hcell" style="background:${bg}" title="${xr(r)}">${xr(r).replace("%", "")}</td>`;
-  }
   function barsSvg(items, label) {  // items: [{label, ratio, lo, hi, obs, exp}]
     const W = 560, H = 140, n = items.length, bw = (W - 40) / n, y = v => H - 22 - Math.min(2, v || 0) / 2 * (H - 40);
     const bars = items.map((it, i) => {
@@ -1486,8 +1357,7 @@ details.more[open] > summary { margin-bottom: 10px; }
   function seasonStationBlock(w) {
     const ss = (w.station_season || []).slice(0, 8).map(x => `<tr><td>${esc(x.station_name)}</td><td>${x.season}</td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.rr)}</b></td></tr>`).join("");
     return !w.station_season ? "" : ss
-      ? `<p class="small" style="margin:10px 0 4px"><b>이 역만 그 계절에 유독 많음</b> <span class="muted">(노선 전체의 같은 계절보다)</span></p>
-         <div class="scroll"><table class="ptable antable"><thead><tr><th>역</th><th>계절</th><th>노선 대비</th></tr></thead><tbody>${ss}</tbody></table></div>`
+      ? `<div class="scroll"><table class="ptable antable"><thead><tr><th>역</th><th>계절</th><th>노선 대비</th></tr></thead><tbody>${ss}</tbody></table></div>`
       : `<p class="small muted">이 역만 그 계절에 유독 잦은 역은 없습니다.</p>`;
   }
   // 요인별 고장 증감 효과: 날씨 지표·날씨 조건·요일·공휴일·평년보다 …했던 달을 한데 모아
@@ -1532,7 +1402,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const weakLine = fWeak.length ? `<p class="small">${fWeak.map(f => fChip(f, false)).join(" · ")}</p>` : `<p class="small muted">없습니다.</p>`;
     return `<div class="panel">
         <div class="headrow"><h3>시기·환경별 고장 — ${esc(where)}</h3><span class="small muted">고장 ${w.obs.toLocaleString()}건 · 평소 = 같은 부품·같은 나이라면 생길 만큼</span></div>
-        <h4 class="anh">달별 · 요일별 <span class="small muted">대비 시기를 정하는 데</span></h4>
+        <h4 class="anh">달별 · 요일별</h4>
         <div class="an2">${barsSvg(months, "달별 고장 비율")}${barsSvg(wd, "요일별 고장 비율")}</div>
         <p class="small muted">계절: ${w.by_season.map(s => `${s.key} <b>${xr(s.ratio)}</b>`).join(" · ")}</p>
         <details class="more fdet"><summary><span class="anh">요인별 고장 증감 효과 (상세보기)</span> <span class="small muted">많은 요인 ${fMore.length} · 적은 요인 ${fLess.length} · 뚜렷하지 않은 요인 ${fWeak.length}</span></summary>
@@ -1594,11 +1464,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     }).join("");
     return `<div class="scroll"><table class="ptable antable pwtable"><thead><tr><th>부품</th><th>${st ? "이 역 고장" : "고장"}</th>${pw.measures.map(m => `<th>${esc(LOC_WORDS[m.key] ? LOC_WORDS[m.key][2] : m.label)}</th>`).join("")}${st ? "<th>이 역 반영</th>" : ""}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
-  function pwSummary(pw, K) {
-    const hits = pwCells(pw, K).flatMap(p => pw.measures.map(m => ({ p, m, c: p.cells[m.key] }))).filter(x => x.c.verdict === "잦음").sort((a, b) => b.c.rr - a.c.rr);
-    return hits.length ? `<p class="locsum"><b>많음</b> ${hits.slice(0, 6).map(x => `<b>${esc(LOC_WORDS[x.m.key] ? LOC_WORDS[x.m.key][2] : x.m.label)} × ${esc(x.p.name)}</b> ${xr(x.c.rr)}`).join(" · ")}${hits.length > 6 ? ` 외 ${hits.length - 6}개` : ""}</p>`
-      : `<p class="locsum"><b>많음</b> 없음</p>`;
-  }
   function pwCurve(pw, K) {
     const W = 420, H = 180, L = 40, R = 14, T = 12, B = 30;
     const ns = pw.parts.map(p => p.n), xmax = Math.max(60, Math.ceil(Math.max(...ns, 1) * 1.4 / 10) * 10, Math.min(K * 1.2, 200));
@@ -1634,9 +1499,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const st = !!pw.station_id;
     return `<div class="panel" id="an-pw">
         <div class="headrow"><h3>날씨별 부품 고장 — ${st ? esc(pw.station_name) : "전체 역"}</h3>${st ? `<button type="button" class="linkbtn" data-an-st="">전체 역으로</button>` : ""}</div>
-        <p class="small muted">빨강 = 많음 · 초록 = 적음 · 흐림 = 보통${st ? "" : " · 역별 고장에서 역 클릭 = 역별"}</p>
-        <div id="an-pw-body">${pwSummary(pw, K)}${pwTable(pw, K)}</div>
-        ${pw.thin.length ? `<p class="small muted" style="margin:6px 0 0">제외(고장 20건 미만): ${pw.thin.map(x => `${esc(x.name)} ${x.obs}건`).join(" · ")}</p>` : ""}
+        <div id="an-pw-body">${pwTable(pw, K)}</div>
         ${st ? `<div id="an-pw-knob">${pwKnob(pw, K)}</div>` : ""}
       </div>`;
   }
@@ -1644,7 +1507,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const pw = lastPw;
     if (!pw || !pw.station_id) return;
     const knob = box.querySelector("#an-pw-knob"), body = box.querySelector("#an-pw-body");
-    const redraw = K => { body.innerHTML = pwSummary(pw, K) + pwTable(pw, K); knob.innerHTML = pwKnob(pw, K); bind(); };
+    const redraw = K => { body.innerHTML = pwTable(pw, K); knob.innerHTML = pwKnob(pw, K); bind(); };
     const save = async value => {
       const reason = value == null ? (confirm(`처음 값 ${pw.half_n_default}건으로?`) ? "" : null) : prompt(`${value}건 저장 · 이유(선택)`, "");
       if (reason === null) return;
@@ -1656,7 +1519,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     };
     function bind() {
       const k = knob.querySelector("#pw-k");
-      k.addEventListener("input", () => { const K = Number(k.value); body.innerHTML = pwSummary(pw, K) + pwTable(pw, K); knob.querySelector("#pw-kv").textContent = K; knob.querySelector(".lc").firstElementChild.outerHTML = pwCurve(pw, K); });
+      k.addEventListener("input", () => { const K = Number(k.value); body.innerHTML = pwTable(pw, K); knob.querySelector("#pw-kv").textContent = K; knob.querySelector(".lc").firstElementChild.outerHTML = pwCurve(pw, K); });
       k.addEventListener("change", () => redraw(Number(k.value)));
       knob.querySelectorAll("[data-pw]").forEach(b => b.addEventListener("click", () => {
         const K = Number(k.value);
@@ -1717,7 +1580,6 @@ details.more[open] > summary { margin-bottom: 10px; }
       </div>`;
     const maxR = Math.max(1.25, ...rank.stations.map(s => Math.max(s.hi || 0, s.lo > 0 ? 1 / s.lo : 0)));
     const rows = rank.stations.map((s, i) => `<tr class="prow" tabindex="0" data-an-st="${s.station_id}" aria-selected="${s.station_id === st}"><td class="num">${i + 1}</td><td><b>${esc(s.station_name)}</b></td><td class="num" title="${esc(tipOf(s))}"><b>${xr(s.ratio)}</b></td><td>${ratioBar(s.ratio, s.lo, s.hi, maxR)}</td><td>${vchip(s.verdict)}</td></tr>`).join("");
-    const explain = rank.explain.map(e => `<tr><td>${esc(e.label)}${e.kind === "env" ? "" : ` <span class="small muted">(높은 역: ${(e.top || []).map(esc).join("·")})</span>`}</td><td class="num" title="${esc(tipOf(e))}"><b>${xr(e.rr)}</b></td><td>${vchip(e.verdict)}</td></tr>`).join("");
     // 결론 카드: 표를 읽지 않아도 알 수 있게 — 어느 역이, 어느 시기에, 어떤 환경에 많은가
     let conclusions = "";
     if (w && !st) {
@@ -1756,7 +1618,6 @@ details.more[open] > summary { margin-bottom: 10px; }
           <div class="scroll"><table class="ptable antable"><thead><tr><th>문</th><th>고장</th><th>문 하나 평소</th><th>많이 고장 난 부품</th></tr></thead><tbody>${drow}</tbody></table></div>
         </div>${whenPanels(sd.when, d.station_name)}`;
     }
-    const heat = w ? (w.heatmap || []).map(r => `<tr><td><button type="button" class="linkbtn" style="padding:0" data-an-st="${r.station_id}">${esc(r.station_name)}</button></td>${r.months.map(c => heatCell(c.ratio)).join("")}</tr>`).join("") : "";
     const filled = meta.weather_filled_share > 0 ? " 날씨 자료가 2025년까지라 그 뒤 날은 가장 가까운 해의 같은 날 값으로 채웠습니다." : "";
     return `<section class="view" id="analysis">
       <div><h2 style="margin:0">고장 경향</h2><p class="small muted" style="margin:4px 0 0">어느 역·부품이, 어떤 시기·환경에서 고장이 많은지. <b>평소</b> = 같은 부품·같은 나이라면 생길 만큼의 고장이고, +24%면 평소보다 24% 많다는 뜻입니다. 고장(사후조치)만 셉니다. ${dotDate(meta.from)} ~ ${dotDate(meta.to)} · 지금은 <b>더미 데이터</b> 결과입니다.${filled}</p></div>
@@ -1768,23 +1629,12 @@ details.more[open] > summary { margin-bottom: 10px; }
         <details class="more"><summary class="small">표로 보기</summary>
         <div class="scroll"><table class="ptable antable"><thead><tr><th>순위</th><th>역</th><th>평소 대비</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th></tr></thead><tbody>${rows}</tbody></table></div>
         </details>
-        <details class="more"><summary class="small">역의 날씨로 설명하면(자세히)</summary>
-          <p class="small muted">그 날씨가 다른 역보다 한 단계(1 표준편차) 높은 역은 고장이 평소보다 얼마나 많은가. 역 날씨는 기상 관측소 ${rank.weather_points}곳뿐이라 범위가 넓습니다 — 아래 "언제"의 같은 역 시기별 비교가 더 정확합니다. ${meta.env_filled ? "" : "역 구조·외기 노출은 역환경 파일이 비어 있어 아직 쓰지 않았습니다."}</p>
-          <div class="scroll"><table class="ptable antable"><thead><tr><th>날씨</th><th>평소 대비</th><th>판정</th></tr></thead><tbody>${explain}</tbody></table></div>
-        </details>
         ${w && w.station_season ? `<details class="more"><summary class="small">계절 편중 역</summary>${seasonStationBlock(w)}</details>` : ""}
         ${st ? "" : coastPanel(rank.coast)}
       </div>
       ${stPanel}
       ${w ? whenPanels(w, "노선 전체") : ""}
-      ${w ? `<div class="panel"><div class="headrow"><h3>역 × 달</h3><span class="small muted">칸 = 평소 대비 %(빨강 = 많음, 파랑 = 적음) · 역 이름을 누르면 그 역</span></div>
-        <div class="scroll"><table class="hgrid heat"><tr><th>역</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}월</th>`).join("")}</tr>${heat}</table></div></div>` : ""}
       ${pwPanel(pw, pw ? pw.half_n : 50)}
-      <div class="panel" id="an-parts">
-        <div class="headrow"><h3>부품별 날씨 영향</h3><button type="button" class="btn ghost" data-an-parts>불러오기 (처음엔 몇 초)</button></div>
-        <p class="small muted">부품마다 평년보다 습한(더운·추운·바람 센) 날에 같은 역·같은 달 다른 날보다 고장이 얼마나 많은지. 고장이 20건 안 되는 부품은 기록이 더 필요해 재지 않습니다.</p>
-        <div id="an-parts-body"></div>
-      </div>
     </section>`;
   }
   const ANCOND = { rain: "비 온 날", heavy_rain: "폭우", cond: "결로", heat: "폭염", cold: "한파", thaw: "해동", wind: "강풍·비바람" };
