@@ -269,6 +269,21 @@ class WeatherSetting(Base):
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
+class AnalysisSetting(Base):
+    """고장 경향 분석의 담당자 기준(2026-11-30). 지금은 key = "station_half_n" 하나:
+    역 × 부품 × 날씨 값을 섞을 때 "그 역 기록을 반만 믿는 고장 수"(psd/analysis.py mix). 줄이 없으면 기본값.
+    다른 기준이 생기면 key만 더한다. 바꿀 때마다 덮어쓰고 바꾼 사람·때·이유를 남긴다. 기본으로 되돌리면 지운다."""
+
+    __tablename__ = "analysis_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), unique=True)
+    value: Mapped[float] = mapped_column(Float)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime)
+    updated_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
 class StatusSetting(Base):
     """교체임박 기준·수동 주기(2026-11-28, 미팅/코레일_피드백_정리_1127.md 1장 ②).
 

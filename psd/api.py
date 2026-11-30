@@ -504,10 +504,11 @@ REPEAT_RULE = {"window_years": REPEAT_WINDOW_YEARS, "min_failures": REPEAT_MIN_F
 
 
 def _ensure_weather_table() -> None:
-    from psd.models import StatusSetting, WeatherSetting
+    from psd.models import AnalysisSetting, StatusSetting, WeatherSetting
 
     WeatherSetting.__table__.create(engine, checkfirst=True)
     StatusSetting.__table__.create(engine, checkfirst=True)  # 교체임박 기준(2026-11-28)도 같이
+    AnalysisSetting.__table__.create(engine, checkfirst=True)  # 고장 경향 기준(2026-11-30)도 같이
 
 
 def _warm_up() -> None:
@@ -719,6 +720,82 @@ def analysis_stations(group: str | None = None, code: str | None = None, months:
     panel = A.get_panel(db)
     cm, dm, key = _analysis_args(panel, group, code, months, season, daytype, holiday)
     return A.clean(A.cached("stations", key, lambda: A.station_ranking(panel, cm, dm)))
+
+
+@app.get("/api/analysis/location")
+def analysis_location(group: str | None = None, code: str | None = None, months: str | None = None, season: str | None = None,
+                      daytype: str | None = None, holiday: str | None = None, db: Session = Depends(get_db)):
+    """역 위치 × 날씨 × 고장(2026-11-30): 노선 순서대로 역별 고장 건수와 역 날씨(습도·기온·비·결로·바람), 날씨마다 장소·시기 연관."""
+    from psd import analysis as A
+
+    panel = A.get_panel(db)
+    cm, dm, key = _analysis_args(panel, group, code, months, season, daytype, holiday)
+    return A.clean(A.cached("location", key, lambda: A.location_weather(panel, cm, dm)))
+
+
+HALF_N_KEY = "station_half_n"
+
+
+def _half_n_setting(db: Session):
+    """역 기록을 반만 믿는 고장 수(담당자 기준) — (값, 줄 또는 None)."""
+    from psd import analysis as A
+    from psd.models import AnalysisSetting
+
+    try:
+        row = db.execute(select(AnalysisSetting).where(AnalysisSetting.key == HALF_N_KEY)).scalar_one_or_none()
+    except Exception:  # 표가 아직 없는 DB
+        db.rollback()
+        row = None
+    return (row.value if row else A.STATION_HALF_N_DEFAULT), row
+
+
+@app.get("/api/analysis/part-weather")
+def analysis_part_weather(st: int | None = None, group: str | None = None, code: str | None = None, months: str | None = None,
+                          season: str | None = None, daytype: str | None = None, holiday: str | None = None,
+                          db: Session = Depends(get_db)):
+    """역 × 부품 × 날씨(2026-11-30): 부품마다 어떤 날씨(습도·기온·비·결로·바람이 높은 날)에 고장이 많은가.
+    역(st)을 고르면 노선 전체 값과 그 역 기록을 '역 기록을 반만 믿는 고장 수'(담당자 기준)로 섞은 값, 안 고르면 노선 전체 값."""
+    from psd import analysis as A
+
+    panel = A.get_panel(db)
+    if st is not None and st not in panel.station_ids:
+        raise HTTPException(404, "운영 중인 역이 아닙니다")
+    cm, dm, key = _analysis_args(panel, group, code, months, season, daytype, holiday)
+    grid = A.cached("pw_grid", key[2:], lambda: A.part_weather_grid(panel, dm))
+    half_n, row = _half_n_setting(db)
+    view = A.part_weather_view(panel, grid, cm, half_n, st)
+    return A.clean({**view, "station_id": st, "station_name": panel.station_names.get(st) if st else None,
+                    "half_n": half_n, "half_n_default": A.STATION_HALF_N_DEFAULT,
+                    "suggest": A.cached("pw_suggest", key[2:], lambda: A.suggest_half_n(grid)),
+                    "setting": {"value": row.value, "updated_at": row.updated_at, "updated_by": row.updated_by, "reason": row.reason} if row else None})
+
+
+class HalfNIn(BaseModel):
+    value: float | None = Field(default=None, ge=1, le=1000)  # None = 기본값으로 되돌림
+    updated_by: str | None = Field(default=None, max_length=50)
+    reason: str | None = Field(default=None, max_length=200)
+
+
+@app.post("/api/analysis/settings/half-n")
+def set_half_n(body: HalfNIn, db: Session = Depends(get_db)):
+    """역 기록을 반만 믿는 고장 수(담당자 기준)를 정한다. 비우면 줄을 지워 기본값으로. 계산은 그때그때 섞으므로 다시 학습할 것은 없다."""
+    from psd.models import AnalysisSetting
+
+    _ensure_weather_table()
+    row = db.execute(select(AnalysisSetting).where(AnalysisSetting.key == HALF_N_KEY)).scalar_one_or_none()
+    if body.value is None:
+        if row is not None:
+            db.delete(row)
+    else:
+        if row is None:
+            row = AnalysisSetting(key=HALF_N_KEY)
+            db.add(row)
+        row.value = round(float(body.value), 1)
+        row.updated_at = datetime.now().replace(microsecond=0)
+        row.updated_by = (body.updated_by or "").strip() or None
+        row.reason = (body.reason or "").strip() or None
+    db.commit()
+    return {"ok": True, "value": body.value}
 
 
 @app.get("/api/analysis/stations/{station_id}")
