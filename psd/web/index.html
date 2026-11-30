@@ -425,6 +425,9 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 /* 고장 분석(2026-11-27) */
 .an-filters select { max-width: 180px; }
 .anh { margin: 14px 0 6px; font-size: 0.95rem; }
+.fdet > summary .anh { font-weight: 700; }
+.fdet > summary { margin: 14px 0 6px; }
+.fgh { margin: 12px 0 4px; font-size: 0.88rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .an2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .anbars { width: 100%; height: auto; }
 /* 내년 준비 막대 그래프(2026-11-30): 업체 1 = 파랑, 업체 2 = 주황(dataviz 기본 팔레트 1·2번, 밝은·어두운 화면 모두 색약 검사 통과), 예상 = 같은 색을 옅게 + 테두리 */
@@ -1243,6 +1246,19 @@ details.more[open] > summary { margin-bottom: 10px; }
     const c3 = `<div class="scard"><span class="lab">높음·보통이 없는 역</span><span class="big">${calm.length}곳<small>운영 중 ${live.length}곳 중</small></span><span class="sub">${calm.length ? names(calm) : "모든 역에 높음·보통인 부품이 있습니다."}</span></div>`;
     return `<section class="scards" aria-label="눈에 띄는 것">${c1}${c2}${c3}</section>`;
   }
+  // 노선 상태(역마다 점): 챙길 것 화면에 있던 것을 역 탭 맨 위에도 둔다(2026-11-30)
+  function routeMap(data) {
+    return `<section class="map" aria-label="노선 상태">
+        <div class="map-head"><h3>노선 상태</h3></div>
+        <div class="map-scroll"><div class="rail">${data.stations.map(s => {
+          const d = stationDot(s);
+          const label = !s.in_service ? "개통 전" : d === "r" ? "높음 있음" : d === "y" ? "보통 있음" : "낮음";
+          const lab = s.name + " · " + label + (s.repeat_doors ? ` · 반복 고장 의심 문 ${s.repeat_doors}곳` : "");
+          return `<button class="stn ${d && d !== "x" ? "hl" : ""}" ${goAttr({ name: "station", st: s.id })} aria-label="${esc(lab)}" title="${esc(lab)}"><span class="dot ${d}"></span><span class="nm">${esc(s.name)}</span></button>`;
+        }).join("")}</div></div>
+        <div class="maplegend"><span><i style="background:color-mix(in srgb, var(--red) 82%, var(--surface))"></i>고장 가능성 높은 부품 있음</span><span><i style="background:color-mix(in srgb, var(--amber-dot) 82%, var(--surface))"></i>보통 있음</span><span><i style="border:3px solid var(--map-line)"></i>낮음</span>${data.stations.some(s => !s.in_service) ? `<span><i style="border:2px dashed var(--line)"></i>개통 전</span>` : ""}</div>
+      </section>`;
+  }
   async function vRoute() {
     const data = await api("/api/stations");
     const item = s => {
@@ -1261,6 +1277,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       <ul class="route" id="route-list">${data.stations.map(item).join("")}</ul>
       <p class="route-empty" id="route-empty" hidden>"<span id="route-empty-q"></span>" 역이 없습니다.</p>`;
     return `<section class="view">
+      ${routeMap(data)}
       <div class="headrow">${legend()}${mode}</div>
       ${body}
     </section>`;
@@ -1421,10 +1438,14 @@ details.more[open] > summary { margin-bottom: 10px; }
   // 범위·건수는 숫자에 마우스를 올리면(자세히 보고 싶은 사람만)
   const tipOf = (r, extra = "") => r ? `80% 범위 ${rng(r)}${r.obs != null ? ` · 실제 ${r.obs}건` : ""}${r.exp != null ? ` / 평소라면 ${r.exp}건` : ""}${extra}` : "";
   // 고장 비율 막대(1 = 기대만큼). 막대 + 80% 범위 선
+  // 고장 비율 막대(2026-11-30 바꿈): 가운데 세로선 = 평소(1배). 많으면 오른쪽(빨강), 적으면 왼쪽(초록)으로 뻗는다.
+  // 로그 눈금이라 2배와 절반이 같은 길이. max = 양 끝(max배 · 1/max배) — 표마다 가장 넓은 범위에 맞춘다(최소 ±25%). 가는 선 = 80% 범위
   function ratioBar(r, lo, hi, max = 2) {
-    const W = 160, x = v => Math.max(0, Math.min(W, (v / max) * W));
+    const W = 180, H = W / 2, L = Math.log(Math.max(max, 1.01));
+    const x = v => v == null || !isFinite(v) ? H : H + Math.max(-1, Math.min(1, (v > 0 ? Math.log(v) : -Infinity) / L)) * H;
     const col = r == null ? "var(--muted)" : r >= 1 ? "var(--red)" : "var(--green)";
-    return `<svg class="rbar" viewBox="0 0 ${W} 14" width="${W}" height="14" aria-hidden="true"><rect x="0" y="4" width="${x(r || 0)}" height="6" rx="2" fill="${col}" opacity="0.55"/>${lo != null && hi != null ? `<line x1="${x(lo)}" x2="${x(hi)}" y1="7" y2="7" stroke="var(--ink)" stroke-width="1.5"/>` : ""}<line x1="${x(1)}" x2="${x(1)}" y1="0" y2="14" stroke="var(--muted)" stroke-dasharray="2 2"/></svg>`;
+    const xr0 = x(r), bx = Math.min(H, xr0), bw = Math.abs(xr0 - H);
+    return `<svg class="rbar" viewBox="0 0 ${W} 14" width="${W}" height="14" aria-hidden="true"><rect x="${bx}" y="4" width="${bw}" height="6" rx="1" fill="${col}" opacity="0.6"/>${lo != null && hi != null ? `<line x1="${x(lo)}" x2="${x(hi)}" y1="7" y2="7" stroke="var(--ink)" stroke-width="1.2" opacity="0.7"/>` : ""}<line x1="${H}" x2="${H}" y1="0" y2="14" stroke="var(--muted)" stroke-width="1.5"/></svg>`;
   }
   function heatCell(r) {
     if (r == null) return `<td class="num muted">-</td>`;
@@ -1449,47 +1470,81 @@ details.more[open] > summary { margin-bottom: 10px; }
   function weekCell(r) {
     return `<td class="num small" title="${esc(tipOf(r))}">${xr(r.rr)}${r.verdict === "잦음" ? " " + vchip("잦음") : ""}</td>`;
   }
-  function whenPanels(w, where) {
-    const months = w.by_month.map(m => ({ ...m, label: m.key + "월" }));
-    const wd = w.by_weekday.map(m => ({ ...m, label: m.label }));
-    const weatherRows = [
-      ...w.daily_weather.map(d => rrRow(d.label, d.same_day, weekCell(d.week))),
-      ...w.conditions.map(c => rrRow(`${c.label} (날의 ${Math.round(c.days_share * 100)}%)`, c.same_day, weekCell(c.week))),
-    ].join("");
-    const monthly = w.monthly_weather.map(m => rrRow(m.label, m)).join("");
-    const cal = w.calendar.map(c => rrRow(c.label, c)).join("");
+  function seasonStationBlock(w) {
     const ss = (w.station_season || []).slice(0, 8).map(x => `<tr><td>${esc(x.station_name)}</td><td>${x.season}</td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.rr)}</b></td></tr>`).join("");
-    const ssBlock = !w.station_season ? "" : ss
+    return !w.station_season ? "" : ss
       ? `<p class="small" style="margin:10px 0 4px"><b>이 역만 그 계절에 유독 많음</b> <span class="muted">(노선 전체의 같은 계절보다)</span></p>
          <div class="scroll"><table class="ptable antable"><thead><tr><th>역</th><th>계절</th><th>노선 대비</th></tr></thead><tbody>${ss}</tbody></table></div>`
       : `<p class="small muted">이 역만 그 계절에 유독 잦은 역은 없습니다.</p>`;
+  }
+  // 요인별 고장 증감 효과: 날씨 지표·날씨 조건·요일·공휴일·평년보다 …했던 달을 한데 모아
+  //   그날(또는 일주일 뒤까지) 확실히 많음 → 많은 요인 / 확실히 적음 → 적은 요인 / 나머지 → 차이가 뚜렷하지 않은 요인
+  const WX_DAY = { humid: "평년보다 습한 날", heat: "평년보다 더운 날", cold: "평년보다 추운 날", wind: "평년보다 바람 센 날" };
+  const WX_MON = { humid: "평년보다 습했던 달", heat: "평년보다 더웠던 달", cold: "평년보다 추웠던 달", wind: "평년보다 바람 셌던 달" };
+  const CAL_LABEL = { weekend: "토·일", holiday: "공휴일" };
+  const ok = r => !!r && r.rr != null && isFinite(r.rr);
+  function factorGroups(w) {
+    const all = [
+      ...w.daily_weather.map(d => ({ label: WX_DAY[d.bundle] || d.label, day: d.same_day, week: d.week, share: null, wx: true })),
+      ...w.conditions.map(c => ({ label: c.label, day: c.same_day, week: c.week, share: c.days_share, wx: true })),
+      ...w.calendar.map(c => ({ label: CAL_LABEL[c.key] || c.label, day: c, week: null, share: null, wx: false })),
+      ...w.monthly_weather.map(m => ({ label: WX_MON[m.bundle] || m.label, day: m, week: null, share: null, wx: true, month: true })),
+    ].filter(f => ok(f.day));  // 값이 없는 요인(기록 0건 등)은 뺀다
+    const basis = (f, v) => f.day.verdict === v ? { r: f.day, tag: "" } : ok(f.week) && f.week.verdict === v ? { r: f.week, tag: "일주일 뒤" } : null;
+    const unsure = r => r.lo != null && r.hi != null && r.hi / Math.max(r.lo, 1e-9) > 1.6;  // 80% 범위가 넓으면 판단 어려움
+    const more = [], less = [], weak = [];
+    for (const f of all) {
+      const m = basis(f, "잦음"), l = m ? null : basis(f, "드묾");
+      if (m) more.push({ ...f, show: m });
+      else if (l) less.push({ ...f, show: l });
+      else weak.push({ ...f, show: { r: f.day, tag: "" }, unsure: unsure(f.day) });
+    }
+    more.sort((a, b) => b.show.r.rr - a.show.r.rr);
+    less.sort((a, b) => a.show.r.rr - b.show.r.rr);
+    weak.sort((a, b) => (a.unsure - b.unsure) || Math.abs(a.day.rr - 1) - Math.abs(b.day.rr - 1));
+    return { more, less, weak };
+  }
+  function whenPanels(w, where) {
+    const months = w.by_month.map(m => ({ ...m, label: m.key + "월" }));
+    const wd = w.by_weekday.map(m => ({ ...m, label: m.label }));
+    const { more: fMore, less: fLess, weak: fWeak } = factorGroups(w);
+    const fCell = r => ok(r) ? `<td class="num" title="${esc(tipOf(r))}">${r.verdict === "잦음" || r.verdict === "드묾" ? `<b>${xr(r.rr)}</b>` : xr(r.rr)}</td>` : `<td class="num muted">-</td>`;
+    const fTable = list => `<div class="scroll"><table class="ptable antable"><thead><tr><th>요인</th><th>그날</th><th>그날~일주일 뒤</th><th>날의 비율</th></tr></thead><tbody>${list.map(f =>
+      `<tr><td>${esc(f.label)}</td>${fCell(f.day)}${fCell(f.week)}<td class="num small muted">${f.share != null ? Math.round(f.share * 100) + "%" : "-"}</td></tr>`).join("")}</tbody></table></div>`;
+    // 요약 줄 숫자 = 그 묶음에 넣은 근거(그날이 확실하면 그날, 아니면 일주일 뒤)
+    const fChip = (f, bold) => `<span title="${esc(tipOf(f.show.r))}"${!bold && f.unsure ? ` class="muted"` : ""}>${esc(f.label)} ${bold ? `<b>${xr(f.show.r.rr)}</b>` : xr(f.show.r.rr)}${f.show.tag ? ` <span class="muted">(${f.show.tag})</span>` : ""}</span>`;
+    const fGroup = (title, pill, list, note) => `<h5 class="fgh">${title} <span class="pill ${pill}">${list.length}개</span> <span class="small muted">${note}</span></h5>`
+      + (list.length ? `<p class="small">${list.map(f => fChip(f, true)).join(" · ")}</p>
+        <details class="more"><summary class="small">상세보기 — 그날 · 그날~일주일 뒤 · 날의 비율</summary>${fTable(list)}</details>` : `<p class="small muted">없습니다.</p>`);
+    const weakLine = fWeak.length ? `<p class="small">${fWeak.map(f => fChip(f, false)).join(" · ")}</p>` : `<p class="small muted">없습니다.</p>`;
     return `<div class="panel">
-        <div class="headrow"><h3>언제 많이 고장 나나 — ${esc(where)}</h3><span class="small muted">고장 ${w.obs.toLocaleString()}건 · 평소 = 같은 부품·같은 나이라면 생길 만큼</span></div>
-        <h4 class="anh">① 달별 · 요일별 <span class="small muted">대비 시기를 정하는 데</span></h4>
+        <div class="headrow"><h3>시기·환경별 고장 — ${esc(where)}</h3><span class="small muted">고장 ${w.obs.toLocaleString()}건 · 평소 = 같은 부품·같은 나이라면 생길 만큼</span></div>
+        <h4 class="anh">달별 · 요일별 <span class="small muted">대비 시기를 정하는 데</span></h4>
         <div class="an2">${barsSvg(months, "달별 고장 비율")}${barsSvg(wd, "요일별 고장 비율")}</div>
         <p class="small muted">계절: ${w.by_season.map(s => `${s.key} <b>${xr(s.ratio)}</b>`).join(" · ")}</p>
-        <h4 class="anh">② 날씨 때문에 <span class="small muted">같은 역·같은 달의 다른 날과 비교 — 계절 자체는 뺀 값</span></h4>
-        <div class="scroll"><table class="ptable antable"><thead><tr><th>이런 날</th><th>그날</th><th>판정</th><th>그날~일주일 뒤</th></tr></thead><tbody>${weatherRows}</tbody></table></div>
-        <details class="more"><summary>더 보기 — 날씨 아닌 것(이용객·일정), 평년보다 습했던 달, 그 계절에만 유독 많은 역</summary>
-          <h4 class="anh">날씨 아닌 것 <span class="small muted">이용객·일정 등 — 계절과 겹쳐 날씨로 잘못 읽히기 쉬운 것</span></h4>
-          <div class="scroll"><table class="ptable antable"><thead><tr><th>이런 날</th><th>평소 대비</th><th>판정</th></tr></thead><tbody>${cal}</tbody></table></div>
-          <h4 class="anh">평년보다 습했던(더웠던 …) 달 <span class="small muted">같은 역·같은 달의 다른 해끼리 — 해가 4~5개뿐이라 범위가 넓다</span></h4>
-          <div class="scroll"><table class="ptable antable"><thead><tr><th>이런 달</th><th>평소 대비</th><th>판정</th></tr></thead><tbody>${monthly}</tbody></table></div>
-          ${ssBlock}
+        <details class="more fdet"><summary><span class="anh">요인별 고장 증감 효과 (상세보기)</span> <span class="small muted">많은 요인 ${fMore.length} · 적은 요인 ${fLess.length} · 뚜렷하지 않은 요인 ${fWeak.length}</span></summary>
+        <p class="small muted">같은 역·같은 달의 다른 날과 비교 — 계절 자체는 뺀 값 · 굵은 숫자 = 확실한 차이</p>
+        ${fGroup("고장이 많은 요인", "s-red", fMore, "그날 또는 일주일 뒤까지 확실히 많음")}
+        ${fGroup("고장이 적은 요인", "s-green", fLess, "확실히 적음")}
+        <h5 class="fgh">차이가 뚜렷하지 않은 요인 <span class="pill s-check">${fWeak.length}개</span> <span class="small muted">평소와 확실한 차이를 못 찾음 · 흐린 글씨 = 기록이 적어 범위가 넓음(판단 어려움)</span></h5>
+        ${weakLine}
+        <p class="small muted">"…했던 달" = 같은 역·같은 달의 다른 해끼리 비교 — 해가 4~5개뿐이라 범위가 넓습니다.</p>
         </details>
       </div>`;
   }
   // 현장 의견 "지역보다 바닷가 인접 여부가 갈린다"(11/27) 확인 — 구분은 역 목록의 추정값, 모델 계산엔 안 넣음(psd/analysis.py coast_compare)
   function coastPanel(c) {
     if (!c || !c.overall) return "";
-    const row = x => `<tr><td><b>${esc(x.name)}</b></td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.rr)}</b></td><td>${ratioBar(x.rr, x.lo, x.hi, Math.max(2, x.hi || 0))}</td><td>${vchip(x.verdict)}</td><td class="num small muted">${x.coastal_obs} / ${x.inland_obs}</td></tr>`;
-    return `<div class="panel" id="an-coast">
-        <div class="headrow"><h3>바다·하천 가까운 역 vs 아닌 역</h3><span class="small muted">현장 의견 "지역보다 바닷가 인접 여부가 갈린다" 확인</span></div>
+    const cmax = Math.max(1.25, ...[c.overall, ...c.parts].map(x => Math.max(x.hi || 0, x.lo > 0 ? 1 / x.lo : 0)));
+    const row = x => `<tr><td><b>${esc(x.name)}</b></td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.rr)}</b></td><td>${ratioBar(x.rr, x.lo, x.hi, cmax)}</td><td>${vchip(x.verdict)}</td><td class="num small muted">${x.coastal_obs} / ${x.inland_obs}</td></tr>`;
+    // 2026-11-30: 따로 있던 패널을 "어느 역이 많이 고장 나나" 안의 접는 메뉴로 옮김(역끼리 비교라 역 순위와 같은 성격)
+    return `<details class="more" id="an-coast"><summary class="small">바닷가 역 비교 — 바다·하천 가까운 ${c.coastal.length}곳 vs 아닌 ${c.inland.length}곳</summary>
+        <p class="small muted">현장 의견 "지역보다 바닷가 인접 여부가 갈린다" 확인.</p>
         <p class="small muted">값 = 가까운 역의 고장이 아닌 역보다 몇 % 많은가(같은 부품·같은 나이 기준). 가까운 역: ${c.coastal.map(esc).join("·")}. 구분은 공개 지도로 <b>추정</b>한 값이라 코레일 확인이 필요합니다. 습도 차이도 이 안에 함께 들어 있습니다(날씨는 가까운 기상 지점 실측으로 이미 반영).</p>
-        <div class="scroll"><table class="ptable antable"><thead><tr><th>부품</th><th>바닷가 쪽</th><th><span class="small muted">점선 = 차이 없음</span></th><th>판정</th><th>고장 건수(가까운 / 아닌)</th></tr></thead>
+        <div class="scroll"><table class="ptable antable"><thead><tr><th>부품</th><th>바닷가 쪽</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th><th>고장 건수(가까운 / 아닌)</th></tr></thead>
           <tbody>${row({ name: "모든 부품", ...c.overall })}${c.parts.map(row).join("")}</tbody></table></div>
         ${c.thin ? `<p class="small muted" style="margin:6px 0 0">고장이 20건 안 되는 부품 ${c.thin}종은 재지 않았습니다.</p>` : ""}
-      </div>`;
+      </details>`;
   }
   async function vAnalysis() {
     const [meta, rank] = await Promise.all([api("/api/analysis/meta"), api("/api/analysis/stations" + anQs())]);
@@ -1509,15 +1564,15 @@ details.more[open] > summary { margin-bottom: 10px; }
         </details>
         ${AN_KEYS.some(k => view[k]) ? `<button type="button" class="linkbtn" data-an-reset>거르기 지우기</button>` : ""}
       </div>`;
-    const maxR = Math.max(2, ...rank.stations.map(s => s.hi || 0));
+    const maxR = Math.max(1.25, ...rank.stations.map(s => Math.max(s.hi || 0, s.lo > 0 ? 1 / s.lo : 0)));
     const rows = rank.stations.map((s, i) => `<tr class="prow" tabindex="0" data-an-st="${s.station_id}" aria-selected="${s.station_id === st}"><td class="num">${i + 1}</td><td><b>${esc(s.station_name)}</b></td><td class="num" title="${esc(tipOf(s))}"><b>${xr(s.ratio)}</b></td><td>${ratioBar(s.ratio, s.lo, s.hi, maxR)}</td><td>${vchip(s.verdict)}</td></tr>`).join("");
     const explain = rank.explain.map(e => `<tr><td>${esc(e.label)}${e.kind === "env" ? "" : ` <span class="small muted">(높은 역: ${(e.top || []).map(esc).join("·")})</span>`}</td><td class="num" title="${esc(tipOf(e))}"><b>${xr(e.rr)}</b></td><td>${vchip(e.verdict)}</td></tr>`).join("");
-    // 결론 카드: 표를 읽지 않아도 알 수 있게 — 어느 역이, 언제, 어떤 날씨에 많은가
+    // 결론 카드: 표를 읽지 않아도 알 수 있게 — 어느 역이, 어느 시기에, 어떤 환경에 많은가
     let conclusions = "";
     if (w && !st) {
       const many = rank.stations.filter(x => x.verdict === "잦음").slice(0, 3);
       const seas = [...w.by_season].sort((a, b) => b.ratio - a.ratio);
-      const wx = w.daily_weather.filter(d => d.same_day && d.same_day.verdict === "잦음").sort((a, b) => b.same_day.rr - a.same_day.rr)[0];
+      const wx = factorGroups(w).more.find(f => f.wx);  // 요인별 고장 증감 효과의 "많은 요인" 중 날씨 1위
       const co = rank.coast && rank.coast.overall;
       const coClear = co && (co.verdict === "잦음" || co.verdict === "드묾");
       const coBig = !co ? "비교 못 함" : coClear ? xr(co.rr) : "뚜렷한 차이 없음";
@@ -1526,10 +1581,10 @@ details.more[open] > summary { margin-bottom: 10px; }
         : coClear ? `바다·하천 가까운 역 ${rank.coast.coastal.length}곳이 아닌 역 ${rank.coast.inland.length}곳보다(같은 부품·같은 나이 기준, 추정 구분)`
         : `바다·하천 가까운 역 ${rank.coast.coastal.length}곳이 아닌 역보다${coDiff} — 우연일 수 있는 정도`;
       conclusions = `<section class="scards four">
-        <div class="scard"><span class="lab">어느 역이</span><span class="big">${many.length ? many.map(x => esc(x.station_name)).join("·") : "두드러진 역 없음"}</span><span class="sub">${many.length ? `평소보다 ${many.map(x => xr(x.ratio)).join(" · ")} 많음(같은 부품·같은 나이 기준)` : "모든 역이 평소와 비슷합니다."}</span></div>
-        <div class="scard"><span class="lab">언제</span><span class="big">${esc(seas[0].key)} ${xr(seas[0].ratio)}</span><span class="sub">가장 적은 때는 ${esc(seas[seas.length - 1].key)} ${xr(seas[seas.length - 1].ratio)} · 계절별 평소 대비</span></div>
-        <div class="scard"><span class="lab">어떤 날씨에</span><span class="big">${wx ? xr(wx.same_day.rr) : "뚜렷하지 않음"}</span><span class="sub">${wx ? esc(wx.label) + " — 같은 역·같은 달의 다른 날보다" : "날씨에 따라 확실히 많아지는 날이 아직 안 보입니다."}</span></div>
-        <div class="scard"><span class="lab">바닷가 역은</span><span class="big" title="${esc(tipOf(co))}">${coBig}</span><span class="sub">${coSub}</span></div>
+        <div class="scard"><span class="lab">역</span><span class="big">${many.length ? many.map(x => esc(x.station_name)).join("·") : "두드러진 역 없음"}</span><span class="sub">${many.length ? `평소보다 ${many.map(x => xr(x.ratio)).join(" · ")} 많음(같은 부품·같은 나이 기준)` : "모든 역이 평소와 비슷합니다."}</span></div>
+        <div class="scard"><span class="lab">시기</span><span class="big">${esc(seas[0].key)} ${xr(seas[0].ratio)}</span><span class="sub">가장 적은 때는 ${esc(seas[seas.length - 1].key)} ${xr(seas[seas.length - 1].ratio)} · 계절별 평소 대비</span></div>
+        <div class="scard"><span class="lab">환경</span><span class="big">${wx ? xr(wx.show.r.rr) : "뚜렷하지 않음"}</span><span class="sub">${wx ? esc(wx.label) + (wx.show.tag ? ` (${wx.show.tag})` : "") + (wx.month ? " — 같은 역·같은 달의 다른 해보다" : " — 같은 역·같은 달의 다른 날보다") : "날씨에 따라 확실히 많아지는 때가 아직 안 보입니다."}</span></div>
+        <div class="scard"><span class="lab">바닷가</span><span class="big" title="${esc(tipOf(co))}">${coBig}</span><span class="sub">${coSub}</span></div>
       </section>`;
     }
     let stPanel = "";
@@ -1538,7 +1593,8 @@ details.more[open] > summary { margin-bottom: 10px; }
       // 기대 고장이 1건도 안 되고 실제도 거의 없는 장애부위(역 공통 장비 대부분)는 비교할 거리가 없어 따로 묶는다
       const thin = d.parts.filter(x => x.exp < 1 && x.obs < 3);
       d.parts = d.parts.filter(x => !(x.exp < 1 && x.obs < 3));
-      const prow = d.parts.map(x => `<tr><td><b>${esc(x.name)}</b> <span class="small muted">${esc(x.group)}${x.unit === "station" ? " · 역 장비" : ""}</span></td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.ratio)}</b></td><td>${ratioBar(x.ratio, x.lo, x.hi, Math.max(2, x.hi || 0))}</td><td>${vchip(x.verdict)}</td></tr>`).join("");
+      const pmax = Math.max(1.25, ...d.parts.map(x => Math.max(x.hi || 0, x.lo > 0 ? 1 / x.lo : 0)));
+      const prow = d.parts.map(x => `<tr><td><b>${esc(x.name)}</b> <span class="small muted">${esc(x.group)}${x.unit === "station" ? " · 역 장비" : ""}</span></td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.ratio)}</b></td><td>${ratioBar(x.ratio, x.lo, x.hi, pmax)}</td><td>${vchip(x.verdict)}</td></tr>`).join("");
       const drow = d.doors.map(x => `<tr class="prow" tabindex="0" ${goAttr({ name: "station", st: d.station_id, door: x.door_id })}><td><b>${esc(x.label)}</b></td><td class="num"><b>${x.obs}</b></td><td class="num small muted">${x.exp}</td><td class="small">${x.top_parts.map(t => `${esc(t.name)} ${t.obs}`).join(" · ")}</td></tr>`).join("");
       stPanel = `<div class="panel" id="an-st">
           <div class="headrow"><h3>${esc(d.station_name)} — 어떤 부품·문이 많이 고장 나나</h3><button type="button" class="linkbtn" data-an-st="">노선 전체로 돌아가기</button></div>
@@ -1552,18 +1608,19 @@ details.more[open] > summary { margin-bottom: 10px; }
     const heat = w ? (w.heatmap || []).map(r => `<tr><td><button type="button" class="linkbtn" style="padding:0" data-an-st="${r.station_id}">${esc(r.station_name)}</button></td>${r.months.map(c => heatCell(c.ratio)).join("")}</tr>`).join("") : "";
     const filled = meta.weather_filled_share > 0 ? " 날씨 자료가 2025년까지라 그 뒤 날은 가장 가까운 해의 같은 날 값으로 채웠습니다." : "";
     return `<section class="view" id="analysis">
-      <div><h2 style="margin:0">고장 경향</h2><p class="small muted" style="margin:4px 0 0">어느 역·부품이, 언제, 어떤 날씨에 고장이 많은지. <b>평소</b> = 같은 부품·같은 나이라면 생길 만큼의 고장이고, +24%면 평소보다 24% 많다는 뜻입니다. 고장(사후조치)만 셉니다. ${dotDate(meta.from)} ~ ${dotDate(meta.to)} · 지금은 <b>더미 데이터</b> 결과입니다.${filled}</p></div>
+      <div><h2 style="margin:0">고장 경향</h2><p class="small muted" style="margin:4px 0 0">어느 역·부품이, 어떤 시기·환경에서 고장이 많은지. <b>평소</b> = 같은 부품·같은 나이라면 생길 만큼의 고장이고, +24%면 평소보다 24% 많다는 뜻입니다. 고장(사후조치)만 셉니다. ${dotDate(meta.from)} ~ ${dotDate(meta.to)} · 지금은 <b>더미 데이터</b> 결과입니다.${filled}</p></div>
       ${filters}
       ${conclusions}
       <div class="panel">
         <div class="headrow"><h3>어느 역이 많이 고장 나나</h3><span class="small muted">줄을 누르면 그 역 자세히 · 숫자에 마우스를 올리면 범위·건수</span></div>
-        <div class="scroll"><table class="ptable antable"><thead><tr><th>순위</th><th>역</th><th>평소 대비</th><th><span class="small muted">점선 = 평소</span></th><th>판정</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="scroll"><table class="ptable antable"><thead><tr><th>순위</th><th>역</th><th>평소 대비</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th></tr></thead><tbody>${rows}</tbody></table></div>
         <details class="more"><summary class="small">역의 날씨로 설명하면(자세히)</summary>
           <p class="small muted">그 날씨가 다른 역보다 한 단계(1 표준편차) 높은 역은 고장이 평소보다 얼마나 많은가. 역 날씨는 기상 관측소 ${rank.weather_points}곳뿐이라 범위가 넓습니다 — 아래 "언제"의 같은 역 시기별 비교가 더 정확합니다. ${meta.env_filled ? "" : "역 구조·외기 노출은 역환경 파일이 비어 있어 아직 쓰지 않았습니다."}</p>
           <div class="scroll"><table class="ptable antable"><thead><tr><th>날씨</th><th>평소 대비</th><th>판정</th></tr></thead><tbody>${explain}</tbody></table></div>
         </details>
+        ${w && w.station_season ? `<details class="more"><summary class="small">그 계절에만 유독 많은 역</summary>${seasonStationBlock(w)}</details>` : ""}
+        ${st ? "" : coastPanel(rank.coast)}
       </div>
-      ${st ? "" : coastPanel(rank.coast)}
       ${stPanel}
       ${w ? whenPanels(w, "노선 전체") : ""}
       ${w ? `<div class="panel"><div class="headrow"><h3>역 × 달</h3><span class="small muted">칸 = 평소 대비 %(빨강 = 많음, 파랑 = 적음) · 역 이름을 누르면 그 역</span></div>
