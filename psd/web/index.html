@@ -1717,7 +1717,6 @@ details.more[open] > summary { margin-bottom: 10px; }
       </div>`;
     const maxR = Math.max(1.25, ...rank.stations.map(s => Math.max(s.hi || 0, s.lo > 0 ? 1 / s.lo : 0)));
     const rows = rank.stations.map((s, i) => `<tr class="prow" tabindex="0" data-an-st="${s.station_id}" aria-selected="${s.station_id === st}"><td class="num">${i + 1}</td><td><b>${esc(s.station_name)}</b></td><td class="num" title="${esc(tipOf(s))}"><b>${xr(s.ratio)}</b></td><td>${ratioBar(s.ratio, s.lo, s.hi, maxR)}</td><td>${vchip(s.verdict)}</td></tr>`).join("");
-    const explain = rank.explain.map(e => `<tr><td>${esc(e.label)}${e.kind === "env" ? "" : ` <span class="small muted">(높은 역: ${(e.top || []).map(esc).join("·")})</span>`}</td><td class="num" title="${esc(tipOf(e))}"><b>${xr(e.rr)}</b></td><td>${vchip(e.verdict)}</td></tr>`).join("");
     // 결론 카드: 표를 읽지 않아도 알 수 있게 — 어느 역이, 어느 시기에, 어떤 환경에 많은가
     let conclusions = "";
     if (w && !st) {
@@ -1767,10 +1766,6 @@ details.more[open] > summary { margin-bottom: 10px; }
         ${stationCols(rank.stations, st, maxR)}
         <details class="more"><summary class="small">표로 보기</summary>
         <div class="scroll"><table class="ptable antable"><thead><tr><th>순위</th><th>역</th><th>평소 대비</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th></tr></thead><tbody>${rows}</tbody></table></div>
-        </details>
-        <details class="more"><summary class="small">역의 날씨로 설명하면(자세히)</summary>
-          <p class="small muted">그 날씨가 다른 역보다 한 단계(1 표준편차) 높은 역은 고장이 평소보다 얼마나 많은가. 역 날씨는 기상 관측소 ${rank.weather_points}곳뿐이라 범위가 넓습니다 — 아래 "언제"의 같은 역 시기별 비교가 더 정확합니다. ${meta.env_filled ? "" : "역 구조·외기 노출은 역환경 파일이 비어 있어 아직 쓰지 않았습니다."}</p>
-          <div class="scroll"><table class="ptable antable"><thead><tr><th>날씨</th><th>평소 대비</th><th>판정</th></tr></thead><tbody>${explain}</tbody></table></div>
         </details>
         ${w && w.station_season ? `<details class="more"><summary class="small">계절 편중 역</summary>${seasonStationBlock(w)}</details>` : ""}
         ${st ? "" : coastPanel(rank.coast)}
