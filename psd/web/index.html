@@ -1486,8 +1486,7 @@ details.more[open] > summary { margin-bottom: 10px; }
   function seasonStationBlock(w) {
     const ss = (w.station_season || []).slice(0, 8).map(x => `<tr><td>${esc(x.station_name)}</td><td>${x.season}</td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.rr)}</b></td></tr>`).join("");
     return !w.station_season ? "" : ss
-      ? `<p class="small" style="margin:10px 0 4px"><b>이 역만 그 계절에 유독 많음</b> <span class="muted">(노선 전체의 같은 계절보다)</span></p>
-         <div class="scroll"><table class="ptable antable"><thead><tr><th>역</th><th>계절</th><th>노선 대비</th></tr></thead><tbody>${ss}</tbody></table></div>`
+      ? `<div class="scroll"><table class="ptable antable"><thead><tr><th>역</th><th>계절</th><th>노선 대비</th></tr></thead><tbody>${ss}</tbody></table></div>`
       : `<p class="small muted">이 역만 그 계절에 유독 잦은 역은 없습니다.</p>`;
   }
   // 요인별 고장 증감 효과: 날씨 지표·날씨 조건·요일·공휴일·평년보다 …했던 달을 한데 모아
@@ -1532,7 +1531,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const weakLine = fWeak.length ? `<p class="small">${fWeak.map(f => fChip(f, false)).join(" · ")}</p>` : `<p class="small muted">없습니다.</p>`;
     return `<div class="panel">
         <div class="headrow"><h3>시기·환경별 고장 — ${esc(where)}</h3><span class="small muted">고장 ${w.obs.toLocaleString()}건 · 평소 = 같은 부품·같은 나이라면 생길 만큼</span></div>
-        <h4 class="anh">달별 · 요일별 <span class="small muted">대비 시기를 정하는 데</span></h4>
+        <h4 class="anh">달별 · 요일별</h4>
         <div class="an2">${barsSvg(months, "달별 고장 비율")}${barsSvg(wd, "요일별 고장 비율")}</div>
         <p class="small muted">계절: ${w.by_season.map(s => `${s.key} <b>${xr(s.ratio)}</b>`).join(" · ")}</p>
         <details class="more fdet"><summary><span class="anh">요인별 고장 증감 효과 (상세보기)</span> <span class="small muted">많은 요인 ${fMore.length} · 적은 요인 ${fLess.length} · 뚜렷하지 않은 요인 ${fWeak.length}</span></summary>
@@ -1594,11 +1593,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     }).join("");
     return `<div class="scroll"><table class="ptable antable pwtable"><thead><tr><th>부품</th><th>${st ? "이 역 고장" : "고장"}</th>${pw.measures.map(m => `<th>${esc(LOC_WORDS[m.key] ? LOC_WORDS[m.key][2] : m.label)}</th>`).join("")}${st ? "<th>이 역 반영</th>" : ""}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
-  function pwSummary(pw, K) {
-    const hits = pwCells(pw, K).flatMap(p => pw.measures.map(m => ({ p, m, c: p.cells[m.key] }))).filter(x => x.c.verdict === "잦음").sort((a, b) => b.c.rr - a.c.rr);
-    return hits.length ? `<p class="locsum"><b>많음</b> ${hits.slice(0, 6).map(x => `<b>${esc(LOC_WORDS[x.m.key] ? LOC_WORDS[x.m.key][2] : x.m.label)} × ${esc(x.p.name)}</b> ${xr(x.c.rr)}`).join(" · ")}${hits.length > 6 ? ` 외 ${hits.length - 6}개` : ""}</p>`
-      : `<p class="locsum"><b>많음</b> 없음</p>`;
-  }
   function pwCurve(pw, K) {
     const W = 420, H = 180, L = 40, R = 14, T = 12, B = 30;
     const ns = pw.parts.map(p => p.n), xmax = Math.max(60, Math.ceil(Math.max(...ns, 1) * 1.4 / 10) * 10, Math.min(K * 1.2, 200));
@@ -1634,9 +1628,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const st = !!pw.station_id;
     return `<div class="panel" id="an-pw">
         <div class="headrow"><h3>날씨별 부품 고장 — ${st ? esc(pw.station_name) : "전체 역"}</h3>${st ? `<button type="button" class="linkbtn" data-an-st="">전체 역으로</button>` : ""}</div>
-        <p class="small muted">빨강 = 많음 · 초록 = 적음 · 흐림 = 보통${st ? "" : " · 역별 고장에서 역 클릭 = 역별"}</p>
-        <div id="an-pw-body">${pwSummary(pw, K)}${pwTable(pw, K)}</div>
-        ${pw.thin.length ? `<p class="small muted" style="margin:6px 0 0">제외(고장 20건 미만): ${pw.thin.map(x => `${esc(x.name)} ${x.obs}건`).join(" · ")}</p>` : ""}
+        <div id="an-pw-body">${pwTable(pw, K)}</div>
         ${st ? `<div id="an-pw-knob">${pwKnob(pw, K)}</div>` : ""}
       </div>`;
   }
@@ -1644,7 +1636,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const pw = lastPw;
     if (!pw || !pw.station_id) return;
     const knob = box.querySelector("#an-pw-knob"), body = box.querySelector("#an-pw-body");
-    const redraw = K => { body.innerHTML = pwSummary(pw, K) + pwTable(pw, K); knob.innerHTML = pwKnob(pw, K); bind(); };
+    const redraw = K => { body.innerHTML = pwTable(pw, K); knob.innerHTML = pwKnob(pw, K); bind(); };
     const save = async value => {
       const reason = value == null ? (confirm(`처음 값 ${pw.half_n_default}건으로?`) ? "" : null) : prompt(`${value}건 저장 · 이유(선택)`, "");
       if (reason === null) return;
@@ -1656,7 +1648,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     };
     function bind() {
       const k = knob.querySelector("#pw-k");
-      k.addEventListener("input", () => { const K = Number(k.value); body.innerHTML = pwSummary(pw, K) + pwTable(pw, K); knob.querySelector("#pw-kv").textContent = K; knob.querySelector(".lc").firstElementChild.outerHTML = pwCurve(pw, K); });
+      k.addEventListener("input", () => { const K = Number(k.value); body.innerHTML = pwTable(pw, K); knob.querySelector("#pw-kv").textContent = K; knob.querySelector(".lc").firstElementChild.outerHTML = pwCurve(pw, K); });
       k.addEventListener("change", () => redraw(Number(k.value)));
       knob.querySelectorAll("[data-pw]").forEach(b => b.addEventListener("click", () => {
         const K = Number(k.value);
