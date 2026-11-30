@@ -507,7 +507,6 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .antable td, .antable th { white-space: nowrap; }
 .antable tr[aria-selected="true"] { background: var(--accent-soft); }
 .rbar { display: block; }
-.heat .hcell { min-width: 44px; font-size: 0.8rem; }
 /* 장애부위별 상태 → 부품 전체 표(2026-11-27) */
 .xwrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .xtable { min-width: 640px; }
@@ -1460,12 +1459,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     const xr0 = x(r), bx = Math.min(H, xr0), bw = Math.abs(xr0 - H);
     return `<svg class="rbar" viewBox="0 0 ${W} 14" width="${W}" height="14" aria-hidden="true"><rect x="${bx}" y="4" width="${bw}" height="6" rx="1" fill="${col}" opacity="0.6"/>${lo != null && hi != null ? `<line x1="${x(lo)}" x2="${x(hi)}" y1="7" y2="7" stroke="var(--ink)" stroke-width="1.2" opacity="0.7"/>` : ""}<line x1="${H}" x2="${H}" y1="0" y2="14" stroke="var(--muted)" stroke-width="1.5"/></svg>`;
   }
-  function heatCell(r) {
-    if (r == null) return `<td class="num muted">-</td>`;
-    const a = Math.min(1, Math.abs(r - 1) / 0.6) * 0.75;
-    const bg = r >= 1 ? `rgba(220,38,38,${a.toFixed(2)})` : `rgba(37,99,235,${a.toFixed(2)})`;
-    return `<td class="num hcell" style="background:${bg}" title="${xr(r)}">${xr(r).replace("%", "")}</td>`;
-  }
   function barsSvg(items, label) {  // items: [{label, ratio, lo, hi, obs, exp}]
     const W = 560, H = 140, n = items.length, bw = (W - 40) / n, y = v => H - 22 - Math.min(2, v || 0) / 2 * (H - 40);
     const bars = items.map((it, i) => {
@@ -1756,7 +1749,6 @@ details.more[open] > summary { margin-bottom: 10px; }
           <div class="scroll"><table class="ptable antable"><thead><tr><th>문</th><th>고장</th><th>문 하나 평소</th><th>많이 고장 난 부품</th></tr></thead><tbody>${drow}</tbody></table></div>
         </div>${whenPanels(sd.when, d.station_name)}`;
     }
-    const heat = w ? (w.heatmap || []).map(r => `<tr><td><button type="button" class="linkbtn" style="padding:0" data-an-st="${r.station_id}">${esc(r.station_name)}</button></td>${r.months.map(c => heatCell(c.ratio)).join("")}</tr>`).join("") : "";
     const filled = meta.weather_filled_share > 0 ? " 날씨 자료가 2025년까지라 그 뒤 날은 가장 가까운 해의 같은 날 값으로 채웠습니다." : "";
     return `<section class="view" id="analysis">
       <div><h2 style="margin:0">고장 경향</h2><p class="small muted" style="margin:4px 0 0">어느 역·부품이, 어떤 시기·환경에서 고장이 많은지. <b>평소</b> = 같은 부품·같은 나이라면 생길 만큼의 고장이고, +24%면 평소보다 24% 많다는 뜻입니다. 고장(사후조치)만 셉니다. ${dotDate(meta.from)} ~ ${dotDate(meta.to)} · 지금은 <b>더미 데이터</b> 결과입니다.${filled}</p></div>
@@ -1777,8 +1769,6 @@ details.more[open] > summary { margin-bottom: 10px; }
       </div>
       ${stPanel}
       ${w ? whenPanels(w, "노선 전체") : ""}
-      ${w ? `<div class="panel"><div class="headrow"><h3>역 × 달</h3><span class="small muted">칸 = 평소 대비 %(빨강 = 많음, 파랑 = 적음) · 역 이름을 누르면 그 역</span></div>
-        <div class="scroll"><table class="hgrid heat"><tr><th>역</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}월</th>`).join("")}</tr>${heat}</table></div></div>` : ""}
       ${pwPanel(pw, pw ? pw.half_n : 50)}
       <div class="panel" id="an-parts">
         <div class="headrow"><h3>부품별 날씨 영향</h3><button type="button" class="btn ghost" data-an-parts>불러오기 (처음엔 몇 초)</button></div>
