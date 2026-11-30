@@ -460,6 +460,45 @@ def test_analysis_station_and_when_shapes():
     assert client.get("/api/analysis/stations/99999").status_code == 404
 
 
+def test_analysis_part_weather_mixes_with_saved_half_n():
+    """역 × 부품 × 날씨(2026-11-30): 역을 고르면 역 기록 비중 w = n/(n+K), 담당자가 K를 저장하면 그 값으로 섞고, 비우면 기본값."""
+    route = client.get("/api/analysis/part-weather").json()
+    assert route["station_id"] is None and route["parts"] and [m["key"] for m in route["measures"]] == ["humid", "temp", "rain", "cond", "wind"]
+    assert all("w" not in c for p in route["parts"] for c in p["cells"].values())
+    sid = client.get("/api/analysis/stations").json()["stations"][0]["station_id"]
+    before = client.get(f"/api/analysis/part-weather?st={sid}").json()
+    old = before["setting"]["value"] if before["setting"] else None
+    try:
+        assert client.post("/api/analysis/settings/half-n", json={"value": 80, "reason": "테스트"}).status_code == 200
+        r = client.get(f"/api/analysis/part-weather?st={sid}").json()
+        assert r["half_n"] == 80 and r["setting"]["reason"] == "테스트"
+        c = next(c for p in r["parts"] for c in p["cells"].values() if c["b"] and c["n"] > 0)
+        assert abs(c["w"] - c["n"] / (c["n"] + 80)) < 1e-9
+        assert client.post("/api/analysis/settings/half-n", json={"value": 0}).status_code == 422  # 1건 아래는 안 됨
+        client.post("/api/analysis/settings/half-n", json={"value": None})
+        assert client.get(f"/api/analysis/part-weather?st={sid}").json()["half_n"] == route["half_n_default"]
+    finally:
+        client.post("/api/analysis/settings/half-n", json={"value": old})
+    assert client.get("/api/analysis/part-weather?st=99999").status_code == 404
+
+
+def test_analysis_location_follows_route_order_and_filters():
+    """역 위치 × 날씨(2026-11-30): 노선 순서, 고장 합계가 역 순위와 같고, 날씨 5가지가 역마다 있다."""
+    from psd.stations import STATION_BY_ID
+
+    r = client.get("/api/analysis/location").json()
+    rank = client.get("/api/analysis/stations").json()
+    assert r["total_obs"] == rank["total_obs"] and len(r["stations"]) == len(rank["stations"])
+    seqs = [STATION_BY_ID[s["station_id"]].seq for s in r["stations"]]
+    assert seqs == sorted(seqs)
+    assert [m["key"] for m in r["measures"]] == ["humid", "temp", "rain", "cond", "wind"]
+    assert all(set(s["weather"]) == {"humid", "temp", "rain", "cond", "wind"} and s["aws"] for s in r["stations"])
+    assert all(m["place"]["verdict"] and m["time"]["verdict"] for m in r["measures"])
+    summer = client.get("/api/analysis/location?season=여름").json()
+    hot = {s["station_id"]: s["weather"]["temp"] for s in summer["stations"]}
+    assert all(hot[s["station_id"]] > s["weather"]["temp"] for s in r["stations"])  # 여름만 고르면 기온 평균이 오른다
+
+
 def test_usage_chart_actuals_match_records_and_forecast_matches_budget():
     """내년 준비 막대 그래프(2026-11-30): 기록의 교체·단순교체 수가 그대로, 내년 예측은 /api/budget-plan과 같은 합계."""
     from collections import Counter

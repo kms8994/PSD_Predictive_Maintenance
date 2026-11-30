@@ -1,4 +1,5 @@
 """역별·시기별 고장 분석(psd/analysis.py) 테스트 — DB 없이, 효과를 심은 가짜 패널로."""
+import math
 from datetime import date, timedelta
 
 import numpy as np
@@ -128,6 +129,84 @@ def test_coast_compare_finds_planted_coastal_effect_per_part(monkeypatch):
     assert r["overall"]["coastal_obs"] + r["overall"]["inland_obs"] == r["overall"]["obs"] == int(O.sum())
     monkeypatch.setattr(stations, "STATION_BY_ID", {sid: SimpleNamespace(near_water=False) for sid in ids})
     assert A.coast_compare(p, np.ones(C, dtype=bool), np.ones(D, dtype=bool))["overall"] is None  # 한쪽이 3곳 안 되면 비교 안 함
+
+
+def test_location_weather_separates_place_and_day(monkeypatch):
+    """역 위치 × 날씨(2026-11-30): 습한 역 6곳은 고장 1.5배(장소), 비 온 날은 모든 역 1.4배(시기)로 심으면 각각 그쪽만 '잦음'."""
+    from types import SimpleNamespace
+
+    from psd import stations
+
+    rng = np.random.default_rng(11)
+    days = [date(2023, 1, 1) + timedelta(days=i) for i in range(730)]
+    S, C, D = 12, 1, len(days)
+    humid_st = np.arange(S) < 6
+    humid = np.where(humid_st[:, None], 75.0, 60.0) + rng.normal(0, 8, (S, D))  # 역 평균 차이 + 날마다 흔들림(고장과 무관)
+    rain = (rng.random((S, D)) < 0.25) * 100.0
+    E = np.full((S, C, D), 0.1, dtype=np.float32)
+    eff = np.ones((S, C, D))
+    eff[humid_st] *= 1.5
+    eff *= np.where(rain > 0, 1.4, 1.0)[:, None, :]
+    O = rng.poisson(E * eff).astype(np.float32)
+    ids = list(range(201, 201 + S))
+    monkeypatch.setattr(stations, "STATION_BY_ID", {sid: SimpleNamespace(near_water=i % 2 == 0, aws_stn="940") for i, sid in enumerate(ids)})
+    p = A.Panel(days[0], days, ids, {sid: f"역{sid}" for sid in ids}, ["MOTOR"], O, E, np.full((S, C), 32), {}, {},
+                raw={"humid": humid, "rain": rain})
+    r = A.location_weather(p, np.ones(C, dtype=bool), np.ones(D, dtype=bool))
+    assert [s["station_id"] for s in r["stations"]] == ids and r["stations"][0]["aws"] == "동래"
+    assert sum(s["obs"] for s in r["stations"]) == r["total_obs"] == int(O.sum())
+    by = {m["key"]: m for m in r["measures"]}
+    assert set(by) == {"humid", "rain"}  # 패널에 없는 날씨는 건너뛴다
+    assert by["humid"]["place"]["verdict"] == "잦음" and by["humid"]["place"]["lo"] < 1.5 < by["humid"]["place"]["hi"]
+    assert sorted(by["humid"]["place"]["high"]) == sorted(f"역{sid}" for sid in ids[:6])
+    assert by["humid"]["time"]["verdict"] != "잦음"  # 날마다 흔들린 습도는 고장과 무관
+    assert by["rain"]["time"]["verdict"] == "잦음" and 1.2 < by["rain"]["time"]["rr"] < 1.6
+    assert 70 < r["stations"][0]["weather"]["humid"] < 80 and 20 < r["stations"][0]["weather"]["rain"] < 30
+
+
+def test_mix_moves_from_route_to_station_as_records_grow():
+    """역 기록 비중 w = n/(n+K): n = K면 log 척도로 딱 중간, n = 0이거나 역 값이 없으면 노선 값 그대로."""
+    a, b = (math.log(1.2), 0.05), (math.log(2.0), 0.3)
+    half = A.mix(a, b, 50, 50.0)
+    assert abs(half["w"] - 0.5) < 1e-12 and abs(half["rr"] - math.sqrt(1.2 * 2.0)) < 1e-9
+    assert abs(A.mix(a, None, 50, 50.0)["rr"] - 1.2) < 1e-12 and A.mix(a, b, 0, 50.0)["w"] == 0
+    assert A.mix(a, b, 500, 50.0)["rr"] > A.mix(a, b, 5, 50.0)["rr"]  # 기록이 쌓일수록 역 값(2.0) 쪽으로
+    assert A.mix(None, b, 50, 50.0)["verdict"] == "모름"
+
+
+def test_part_weather_grid_finds_station_specific_effect_and_suggests_k(monkeypatch):
+    """역 1곳만 비 온 날 고장 2.5배로 심으면: 그 역 값은 크게 나오고, 작은 K로 섞으면 그 역만 '많음',
+    아주 큰 K면 노선 값(대부분 역은 차이 없음)에 가깝다. 역 사이 차이가 있으니 제안 K는 상한(500)보다 작다."""
+    rng = np.random.default_rng(21)
+    days = [date(2022, 1, 1) + timedelta(days=i) for i in range(1095)]
+    S, C, D = 10, 1, len(days)
+    rain = (rng.random((S, D)) < 0.25) * 100.0
+    E = np.full((S, C, D), 0.12, dtype=np.float32)
+    eff = np.ones((S, C, D))
+    eff[0, 0] *= np.where(rain[0] > 0, 2.5, 1.0)
+    O = rng.poisson(E * eff).astype(np.float32)
+    p = A.Panel(days[0], days, list(range(1, S + 1)), {i: f"역{i}" for i in range(1, S + 1)}, ["MOTOR"], O, E,
+                np.full((S, C), 32), {}, {}, raw={"rain": rain})
+    dm = np.ones(D, dtype=bool)
+    grid = A.part_weather_grid(p, dm)
+    b0, n0 = grid["B"][("rain", 0, 0)]
+    assert n0 > 100 and math.exp(b0[0]) > 1.8
+    small = A.part_weather_view(p, grid, np.ones(C, dtype=bool), 10.0, station_id=1)["parts"][0]["cells"]["rain"]
+    big = A.part_weather_view(p, grid, np.ones(C, dtype=bool), 100000.0, station_id=1)["parts"][0]["cells"]["rain"]
+    other = A.part_weather_view(p, grid, np.ones(C, dtype=bool), 10.0, station_id=5)["parts"][0]["cells"]["rain"]
+    assert small["verdict"] == "잦음" and small["w"] > 0.9 and big["rr"] < small["rr"] and big["w"] < 0.01
+    assert other["verdict"] != "잦음" or other["rr"] < small["rr"]
+    sug = A.suggest_half_n(grid, min_n=5)
+    assert sug["tau"] > 0 and sug["half_n"] < 500
+
+
+def test_station_log_se_handles_zero_failures_on_high_days():
+    """그 역 높은 날 고장이 0건이어도 잴 수 없음(None)으로 빠지지 않고 1보다 작은 값이 나온다(위로 치우치지 않게)."""
+    O = np.array([0, 0, 1, 2, 0, 1], dtype=float)
+    E = np.full(6, 0.2)
+    X = np.array([True, True, False, False, True, False])
+    r = A._station_log_se(O, E, X, np.zeros(6))
+    assert r is not None and r[0] < 0
 
 
 def test_day_mask_filters():

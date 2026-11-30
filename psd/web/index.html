@@ -428,6 +428,16 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .fdet > summary .anh { font-weight: 700; }
 .fdet > summary { margin: 14px 0 6px; }
 .fgh { margin: 12px 0 4px; font-size: 0.88rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* 역 × 부품 × 날씨 + 섞는 기준(2026-11-30) */
+.pwtable td.pwc { min-width: 58px; }
+.pww { display: inline-block; width: 48px; height: 6px; border-radius: 3px; background: var(--gray-soft); vertical-align: middle; overflow: hidden; }
+.pww i { display: block; height: 100%; background: var(--s1, #2a78d6); }
+.pwk { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(280px, 420px); gap: 16px; margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+@media (max-width: 760px) { .pwk { grid-template-columns: 1fr; } }
+.pwk input[type=range] { width: 100%; max-width: 360px; vertical-align: middle; }
+.pwbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pwhow, .anhow { margin: 6px 0 4px; padding-left: 18px; line-height: 1.6; }
+.pwbtns .btn:disabled { opacity: .45; cursor: default; }
 .an2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .anbars { width: 100%; height: auto; }
 /* 내년 준비 막대 그래프(2026-11-30): 업체 1 = 파랑, 업체 2 = 주황(dataviz 기본 팔레트 1·2번, 밝은·어두운 화면 모두 색약 검사 통과), 예상 = 같은 색을 옅게 + 테두리 */
@@ -1231,7 +1241,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     return `<div class="panel"><p class="small muted">칸 = 그 역·부품에서 앞으로 6개월 안 고장 가능성이 가장 높은 값. "?"는 기록 부족. 줄을 누르면 역 상세가 열립니다.</p>
       <div class="scroll"><table class="hgrid">${head}${rows}</table></div></div>`;
   }
-  // 격자 위 카드 세 장: 여러 역에 걸친 부품, 가장 급한 역, 높음·보통이 없는 역
+  // 격자 위 카드 세 장: 공통 부품, 최다 예상 역, 이상 없는 역
   function routePatterns(stations) {
     const live = stations.filter(s => s.in_service);
     const bad = s => s.counts.빨강 + s.counts.노랑;
@@ -1240,10 +1250,10 @@ details.more[open] > summary { margin-bottom: 10px; }
     const worstSt = live.reduce((a, s) => ((s.expected || 0) > (a.expected || 0) ? s : a));
     const calm = live.filter(s => !bad(s));
     const c1 = top && top.sts.length
-      ? `<div class="scard"><span class="lab">여러 역에 걸친 부품</span><span class="big">${esc(top.p.name)}<small>${top.sts.length}개 역</small></span><span class="sub">${names(top.sts)} — 높음·보통</span></div>`
-      : `<div class="scard"><span class="lab">여러 역에 걸친 부품</span><span class="big">없음</span><span class="sub">높음·보통인 부품이 없습니다.</span></div>`;
-    const c2 = `<button type="button" class="scard" ${goAttr({ name: "station", st: worstSt.id })}><span class="lab">6개월 예상 고장이 가장 많은 역</span><span class="big">${esc(worstSt.name)}<small>약 ${Math.round(worstSt.expected || 0)}건</small></span><span class="sub">${worstSt.next ? `가장 높은 것: ${esc(PART[worstSt.next.part_type_code].name)} ${pct(worstSt.next.prob)} · ` : ""}누르면 역 상세</span></button>`;
-    const c3 = `<div class="scard"><span class="lab">높음·보통이 없는 역</span><span class="big">${calm.length}곳<small>운영 중 ${live.length}곳 중</small></span><span class="sub">${calm.length ? names(calm) : "모든 역에 높음·보통인 부품이 있습니다."}</span></div>`;
+      ? `<div class="scard"><span class="lab">공통 부품</span><span class="big">${esc(top.p.name)}<small>${top.sts.length}개 역</small></span><span class="sub">${names(top.sts)} — 높음·보통</span></div>`
+      : `<div class="scard"><span class="lab">공통 부품</span><span class="big">없음</span><span class="sub">높음·보통인 부품이 없습니다.</span></div>`;
+    const c2 = `<button type="button" class="scard" ${goAttr({ name: "station", st: worstSt.id })}><span class="lab">최다 예상 역</span><span class="big">${esc(worstSt.name)}<small>약 ${Math.round(worstSt.expected || 0)}건</small></span><span class="sub">${worstSt.next ? `가장 높은 것: ${esc(PART[worstSt.next.part_type_code].name)} ${pct(worstSt.next.prob)} · ` : ""}누르면 역 상세</span></button>`;
+    const c3 = `<div class="scard"><span class="lab">이상 없는 역</span><span class="big">${calm.length}곳<small>운영 중 ${live.length}곳 중</small></span><span class="sub">${calm.length ? names(calm) : "모든 역에 높음·보통인 부품이 있습니다."}</span></div>`;
     return `<section class="scards" aria-label="눈에 띄는 것">${c1}${c2}${c3}</section>`;
   }
   // 노선 상태(역마다 점): 챙길 것 화면에 있던 것을 역 탭 맨 위에도 둔다(2026-11-30)
@@ -1327,7 +1337,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       summary = `<div class="stchg"><span><b>상태가 바뀐 곳 ${moved}곳</b></span>${STATUS_KEYS.filter(s => b[s] !== a[s]).map(s => `<span>${pill(s)} ${b[s].toLocaleString()} → <b>${a[s].toLocaleString()}</b></span>`).join("")}</div>`;
     }
     const head = r.kind === "upload" ? `<h2>반영했습니다: ${diffText(r)}</h2><p class="small muted">${esc(r.file)} · 교체주기와 예정일을 다시 계산했습니다</p>`
-      : `<h2>반영하면 ${r.changes.length}곳의 교체주기가 이렇게 바뀝니다</h2>${summary}`;
+      : `<h2>교체주기 변화 (${r.changes.length}곳)</h2>${summary}`;
     const restRows = rest.map(c => `<tr><td>${esc(c.station_name)}</td><td>${esc(c.part_name)}</td><td class="num">${yr(c.before.years)} → <b>${yr(c.after.years)}</b></td><td class="num">${dotDate(c.before.next_due)} → ${dotDate(c.after.next_due)}</td></tr>`).join("");
     return `<div class="panel result" id="result">
         <div class="resulthead"><div>${head}</div>${ahead ? "" : `<div class="filters">${r.kind === "upload" && r.batch_id ? `<button class="btn ghost" data-undo="${r.batch_id}" type="button">이 업로드 되돌리기</button>` : ""}<button class="linkbtn" id="res-close" type="button">닫기</button></div>`}</div>
@@ -1380,7 +1390,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const share = c => (at(cur, c, "ml_auc") - 0.5) / (at(cur, c, "oracle_auc") - 0.5);
     const table = `<details class="more"><summary>표로 보기</summary><div class="scroll"><table><tr><th>시나리오</th><th>기준일</th><th>반영 고장</th><th>공식 오차</th><th>보정 오차</th><th>80% 범위 적중</th><th>AI AUC</th><th>정답 아는 모델 AUC</th><th>상위 100개 적중(AI)</th></tr>${vf.rows.map(r => `<tr><td class="small">${esc(r.scenario)}</td><td class="num">${dotDate(r.cutoff)}</td><td class="num">${r.fails_known.toLocaleString()}</td><td class="num">${pctf(r.calib_formula_err)}</td><td class="num">${pctf(r.calib_err)}</td><td class="num">${pctf(r.calib_cover80)}</td><td class="num">${r.ml_auc?.toFixed(3) ?? "-"}</td><td class="num">${r.oracle_auc?.toFixed(3) ?? "-"}</td><td class="num">${r.ml_top100 == null ? "-" : pct(r.ml_top100)}</td></tr>`).join("")}</table></div></details>`;
     return `<div class="panel">
-      <div class="headrow"><h3>가상 현장: 기록이 쌓이면 얼마나 좋아지나</h3></div>
+      <div class="headrow"><h3>가상 현장 검증</h3></div>
       <p class="small muted">실데이터가 없어 숨은 정답이 있는 시뮬레이터를 가상 현장으로 썼습니다. 분기마다 그날까지 올라온 기록만으로 다시 보정·학습하고, 정답(주기)과 <b>그 뒤 실제로 일어난 고장</b>(위험도)으로 채점합니다. 시나리오마다 정답 설정이 다르고 모델은 그걸 모릅니다. "시뮬레이터 가정이 맞다면"의 결과입니다.</p>
       <h4 style="margin:10px 0 0">교체주기 오차 <span class="small muted">숨은 정답 대비, 역 x 부품 평균 · 낮을수록 좋음</span></h4>
       ${errChart}
@@ -1515,7 +1525,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const fChip = (f, bold) => `<span title="${esc(tipOf(f.show.r))}"${!bold && f.unsure ? ` class="muted"` : ""}>${esc(f.label)} ${bold ? `<b>${xr(f.show.r.rr)}</b>` : xr(f.show.r.rr)}${f.show.tag ? ` <span class="muted">(${f.show.tag})</span>` : ""}</span>`;
     const fGroup = (title, pill, list, note) => `<h5 class="fgh">${title} <span class="pill ${pill}">${list.length}개</span> <span class="small muted">${note}</span></h5>`
       + (list.length ? `<p class="small">${list.map(f => fChip(f, true)).join(" · ")}</p>
-        <details class="more"><summary class="small">상세보기 — 그날 · 그날~일주일 뒤 · 날의 비율</summary>${fTable(list)}</details>` : `<p class="small muted">없습니다.</p>`);
+        <details class="more"><summary class="small">상세보기</summary>${fTable(list)}</details>` : `<p class="small muted">없습니다.</p>`);
     const weakLine = fWeak.length ? `<p class="small">${fWeak.map(f => fChip(f, false)).join(" · ")}</p>` : `<p class="small muted">없습니다.</p>`;
     return `<div class="panel">
         <div class="headrow"><h3>시기·환경별 고장 — ${esc(where)}</h3><span class="small muted">고장 ${w.obs.toLocaleString()}건 · 평소 = 같은 부품·같은 나이라면 생길 만큼</span></div>
@@ -1537,17 +1547,128 @@ details.more[open] > summary { margin-bottom: 10px; }
     if (!c || !c.overall) return "";
     const cmax = Math.max(1.25, ...[c.overall, ...c.parts].map(x => Math.max(x.hi || 0, x.lo > 0 ? 1 / x.lo : 0)));
     const row = x => `<tr><td><b>${esc(x.name)}</b></td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.rr)}</b></td><td>${ratioBar(x.rr, x.lo, x.hi, cmax)}</td><td>${vchip(x.verdict)}</td><td class="num small muted">${x.coastal_obs} / ${x.inland_obs}</td></tr>`;
-    // 2026-11-30: 따로 있던 패널을 "어느 역이 많이 고장 나나" 안의 접는 메뉴로 옮김(역끼리 비교라 역 순위와 같은 성격)
-    return `<details class="more" id="an-coast"><summary class="small">바닷가 역 비교 — 바다·하천 가까운 ${c.coastal.length}곳 vs 아닌 ${c.inland.length}곳</summary>
+    // 2026-11-30: 따로 있던 패널을 "역별 고장" 안의 접는 메뉴로 옮김(역끼리 비교라 역 순위와 같은 성격)
+    return `<details class="more" id="an-coast"><summary class="small">수변 역 비교</summary>
         <p class="small muted">현장 의견 "지역보다 바닷가 인접 여부가 갈린다" 확인.</p>
         <p class="small muted">값 = 가까운 역의 고장이 아닌 역보다 몇 % 많은가(같은 부품·같은 나이 기준). 가까운 역: ${c.coastal.map(esc).join("·")}. 구분은 공개 지도로 <b>추정</b>한 값이라 코레일 확인이 필요합니다. 습도 차이도 이 안에 함께 들어 있습니다(날씨는 가까운 기상 지점 실측으로 이미 반영).</p>
-        <div class="scroll"><table class="ptable antable"><thead><tr><th>부품</th><th>바닷가 쪽</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th><th>고장 건수(가까운 / 아닌)</th></tr></thead>
+        <div class="scroll"><table class="ptable antable"><thead><tr><th>부품</th><th>수변 쪽</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th><th>고장 건수(가까운 / 아닌)</th></tr></thead>
           <tbody>${row({ name: "모든 부품", ...c.overall })}${c.parts.map(row).join("")}</tbody></table></div>
         ${c.thin ? `<p class="small muted" style="margin:6px 0 0">고장이 20건 안 되는 부품 ${c.thin}종은 재지 않았습니다.</p>` : ""}
       </details>`;
   }
+  // 어떤 날씨에 어떤 부품이(역 × 부품 × 날씨, 반반 기준) — 메인 078b43f에서 그대로 가져옴(2026-11-30)
+  // 날씨별 높은/낮은 쪽 이름(메인 078b43f) — 부품 × 날씨 표 머리글이 쓴다. [역 쪽 높은/낮은, 날 쪽 높은/낮은]
+  const LOC_WORDS = {
+    humid: ["습도가 높은 역", "낮은 역", "습도가 높은 날", "낮은 날"],
+    temp: ["기온이 높은 역", "낮은 역", "기온이 높은 날", "낮은 날"],
+    rain: ["비 오는 날이 많은 역", "적은 역", "비 온 날", "안 온 날"],
+    cond: ["결로 시간이 긴 역", "짧은 역", "결로 시간이 긴 날", "짧은 날"],
+    wind: ["바람이 센 역", "약한 역", "바람이 센 날", "약한 날"],
+  };
+  let lastPw = null;
+  function mixJs(a, b, n, K) {
+    if (!a) return { rr: null, lo: null, hi: null, w: 0, verdict: "모름" };
+    const w = b && n > 0 ? n / (n + K) : 0, [lb, sb] = b || [0, 0];
+    const m = w * lb + (1 - w) * a[0], se = Math.sqrt((w * sb) ** 2 + ((1 - w) * a[1]) ** 2), Z = 1.2816;
+    const lo = Math.exp(m - Z * se), hi = Math.exp(m + Z * se);
+    return { rr: Math.exp(m), lo, hi, w, verdict: lo > 1 ? "잦음" : hi < 1 ? "드묾" : "차이 모름" };
+  }
+  function pwCells(pw, K) {  // 역을 골랐으면 K로 다시 섞은 칸, 아니면 노선 값 그대로
+    return pw.parts.map(p => ({ ...p, cells: Object.fromEntries(Object.entries(p.cells).map(([k, c]) => [k, pw.station_id ? { ...c, ...mixJs(c.a, c.b, c.n, K) } : c])) }));
+  }
+  function pwTable(pw, K) {
+    const st = !!pw.station_id, rows = pwCells(pw, K);
+    const cell = (c, p, m) => {
+      const bg = c.verdict === "잦음" ? "var(--red-soft)" : c.verdict === "드묾" ? "var(--green-soft)" : "transparent";
+      const tip = st ? [["표시", `${xr(c.rr)} (${rng(c)})`], ["전체 역", xr(c.route && c.route.rr)], ["이 역만", c.b ? `${xr(c.station.rr)} (${c.n}건)` : `— (${c.n}건)`], ["이 역 반영", `${Math.round(c.w * 100)}%`]]
+        : [["전체 역", `${xr(c.rr)} (${rng(c)})`]];
+      return `<td class="num pwc" style="background:${bg}" tabindex="0" ${tipAttr(`${p.name} · ${LOC_WORDS[m.key] ? LOC_WORDS[m.key][2] : m.label}`, tip)}>${c.verdict === "잦음" || c.verdict === "드묾" ? `<b>${xr(c.rr)}</b>` : `<span class="muted">${xr(c.rr)}</span>`}</td>`;
+    };
+    const wbar = w => `<span class="pww"><i style="width:${Math.round(w * 100)}%"></i></span> <span class="small">${Math.round(w * 100)}%</span>`;
+    const body = rows.map(p => {
+      const w = Math.max(0, ...Object.values(p.cells).map(c => c.w || 0));
+      return `<tr><td><b>${esc(p.name)}</b> <span class="small muted">${esc(p.group)}</span></td><td class="num small">${st ? p.n : p.route_obs}</td>${pw.measures.map(m => cell(p.cells[m.key], p, m)).join("")}${st ? `<td style="white-space:nowrap">${wbar(w)}</td>` : ""}</tr>`;
+    }).join("");
+    return `<div class="scroll"><table class="ptable antable pwtable"><thead><tr><th>부품</th><th>${st ? "이 역 고장" : "고장"}</th>${pw.measures.map(m => `<th>${esc(LOC_WORDS[m.key] ? LOC_WORDS[m.key][2] : m.label)}</th>`).join("")}${st ? "<th>이 역 반영</th>" : ""}</tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+  function pwSummary(pw, K) {
+    const hits = pwCells(pw, K).flatMap(p => pw.measures.map(m => ({ p, m, c: p.cells[m.key] }))).filter(x => x.c.verdict === "잦음").sort((a, b) => b.c.rr - a.c.rr);
+    return hits.length ? `<p class="locsum"><b>많음</b> ${hits.slice(0, 6).map(x => `<b>${esc(LOC_WORDS[x.m.key] ? LOC_WORDS[x.m.key][2] : x.m.label)} × ${esc(x.p.name)}</b> ${xr(x.c.rr)}`).join(" · ")}${hits.length > 6 ? ` 외 ${hits.length - 6}개` : ""}</p>`
+      : `<p class="locsum"><b>많음</b> 없음</p>`;
+  }
+  function pwCurve(pw, K) {
+    const W = 420, H = 180, L = 40, R = 14, T = 12, B = 30;
+    const ns = pw.parts.map(p => p.n), xmax = Math.max(60, Math.ceil(Math.max(...ns, 1) * 1.4 / 10) * 10, Math.min(K * 1.2, 200));
+    const x = n => L + (W - L - R) * Math.min(n, xmax) / xmax, y = w => T + (H - T - B) * (1 - w);
+    const curve = Array.from({ length: 61 }, (_, i) => { const n = xmax * i / 60; return `${x(n).toFixed(1)},${y(n / (n + K)).toFixed(1)}`; }).join(" ");
+    const grid = [0, 0.5, 1].map(w => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(w)}" y2="${y(w)}"/><text class="ax" x="${L - 6}" y="${y(w) + 4}" text-anchor="end">${w * 100}%</text>`).join("");
+    const xt = [0, Math.round(xmax / 2), xmax].map(n => `<text class="ax" x="${x(n)}" y="${H - 12}" text-anchor="middle">${n}건</text>`).join("");
+    const half = K <= xmax ? `<line x1="${x(K)}" x2="${x(K)}" y1="${y(0.5)}" y2="${y(0)}" stroke="var(--sref)" stroke-dasharray="3 3"/><text class="lab" x="${x(K) > W / 2 ? x(K) - 4 : x(K) + 4}" y="${y(0.5) - 6}" text-anchor="${x(K) > W / 2 ? "end" : "start"}">반반 ${K}건</text>`
+      : `<text class="lab" x="${W - R}" y="${y(0.5) - 6}" text-anchor="end">반반 ${K}건 →</text>`;
+    const dots = pw.parts.map(p => { const w = p.n / (p.n + K); return `<circle cx="${x(p.n)}" cy="${y(w)}" r="5" fill="var(--s2)" stroke="var(--surface)" stroke-width="2" tabindex="0" ${tipAttr(p.name, [["이 역 고장", `${p.n}건`], ["이 역 반영", `${Math.round(w * 100)}%`]])}/>`; }).join("");
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="이 역 기록 반영 곡선">${grid}${xt}<text class="ax" x="${L}" y="${T - 2}">↑ 이 역 반영</text><text class="ax" x="${W - R}" y="${H - 1}" text-anchor="end">고장 수 →</text><polyline class="ln" points="${curve}" style="stroke:var(--s1)"/>${half}${dots}</svg>`;
+  }
+  function pwKnob(pw, K) {
+    const sug = pw.suggest || {}, saved = pw.half_n, set = pw.setting;
+    const sugText = sug.half_n == null ? "—" : `${Math.round(sug.half_n)}건`;
+    return `<div class="pwk">
+        <div>
+          <p style="margin:0 0 6px"><b>반반 기준</b></p>
+          <label class="small"><b><output id="pw-kv">${K}</output>건</b> <input type="range" id="pw-k" min="5" max="500" step="5" value="${K}" aria-label="반반 기준(건)"></label>
+          <p class="small muted" style="margin:4px 0 0">← 이 역 기록 · 전체 역 →</p>
+          <p class="small muted" style="margin:2px 0 0">적용: 위 표만 · 저장 = 모두</p>
+          <div class="pwbtns"><button type="button" class="btn" data-pw="save" ${K === saved ? "disabled" : ""}>저장</button>
+            <button type="button" class="btn ghost" data-pw="default">처음 값 ${pw.half_n_default}</button>
+            ${sug.half_n != null ? `<button type="button" class="btn ghost" data-pw="suggest">추천 ${Math.round(sug.half_n)}</button>` : ""}</div>
+          <p class="small ${K === saved ? "muted" : ""}" id="pw-state" style="margin:6px 0 0">${K === saved ? `현재 <b>${saved}건</b>${set ? ` · ${esc(dotDate(String(set.updated_at).slice(0, 10)))}${set.reason ? ` · ${esc(set.reason)}` : ""}` : ""}` : `<b>미저장</b> · 현재 ${saved}건`}</p>
+          <p class="small muted" style="margin:6px 0 0">추천 ${sugText}</p>
+        </div>
+        <div class="lc">${pwCurve(pw, K)}<p class="small muted" style="margin:2px 0 0">● = 이 역 부품</p></div>
+      </div>`;
+  }
+  function pwPanel(pw, K) {
+    if (!pw) return "";
+    const st = !!pw.station_id;
+    return `<div class="panel" id="an-pw">
+        <div class="headrow"><h3>날씨별 부품 고장 — ${st ? esc(pw.station_name) : "전체 역"}</h3>${st ? `<button type="button" class="linkbtn" data-an-st="">전체 역으로</button>` : ""}</div>
+        <p class="small muted">빨강 = 많음 · 초록 = 적음 · 흐림 = 보통${st ? "" : " · 역별 고장에서 역 클릭 = 역별"}</p>
+        <div id="an-pw-body">${pwSummary(pw, K)}${pwTable(pw, K)}</div>
+        ${pw.thin.length ? `<p class="small muted" style="margin:6px 0 0">제외(고장 20건 미만): ${pw.thin.map(x => `${esc(x.name)} ${x.obs}건`).join(" · ")}</p>` : ""}
+        ${st ? `<div id="an-pw-knob">${pwKnob(pw, K)}</div>` : ""}
+      </div>`;
+  }
+  function setupPw(box) {
+    const pw = lastPw;
+    if (!pw || !pw.station_id) return;
+    const knob = box.querySelector("#an-pw-knob"), body = box.querySelector("#an-pw-body");
+    const redraw = K => { body.innerHTML = pwSummary(pw, K) + pwTable(pw, K); knob.innerHTML = pwKnob(pw, K); bind(); };
+    const save = async value => {
+      const reason = value == null ? (confirm(`처음 값 ${pw.half_n_default}건으로?`) ? "" : null) : prompt(`${value}건 저장 · 이유(선택)`, "");
+      if (reason === null) return;
+      try {
+        await apiPost("/api/analysis/settings/half-n", { value, reason });
+        toast(value == null ? "기준을 처음 값으로 되돌렸습니다." : `기준을 ${value}건으로 저장했습니다.`);
+        go({ ...view, keep: true });
+      } catch (e) { toast(e.message); }
+    };
+    function bind() {
+      const k = knob.querySelector("#pw-k");
+      k.addEventListener("input", () => { const K = Number(k.value); body.innerHTML = pwSummary(pw, K) + pwTable(pw, K); knob.querySelector("#pw-kv").textContent = K; knob.querySelector(".lc").firstElementChild.outerHTML = pwCurve(pw, K); });
+      k.addEventListener("change", () => redraw(Number(k.value)));
+      knob.querySelectorAll("[data-pw]").forEach(b => b.addEventListener("click", () => {
+        const K = Number(k.value);
+        if (b.dataset.pw === "save") save(K);
+        else if (b.dataset.pw === "default") { if (pw.setting) save(null); else redraw(pw.half_n_default); }
+        else redraw(Math.round(pw.suggest.half_n / 5) * 5);
+      }));
+    }
+    bind();
+  }
   async function vAnalysis() {
-    const [meta, rank] = await Promise.all([api("/api/analysis/meta"), api("/api/analysis/stations" + anQs())]);
+    const pwQs = (() => { const q = new URLSearchParams(anQs().slice(1)); if (view.ast) q.set("st", view.ast); const s = q.toString(); return s ? "?" + s : ""; })();
+    const [meta, rank, pw] = await Promise.all([api("/api/analysis/meta"), api("/api/analysis/stations" + anQs()),
+      api("/api/analysis/part-weather" + pwQs).catch(() => null)]);
+    lastPw = pw;
     const st = view.ast && rank.stations.some(s => s.station_id === view.ast) ? view.ast : null;
     const [w, sd] = await Promise.all([st ? Promise.resolve(null) : api("/api/analysis/when" + anQs()), st ? api(`/api/analysis/stations/${st}` + anQs()) : Promise.resolve(null)]);
     const opt = (v, t, cur) => `<option value="${esc(v)}" ${String(v) === String(cur || "") ? "selected" : ""}>${esc(t)}</option>`;
@@ -1555,7 +1676,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const more = ["group", "season", "months", "daytype", "holiday"].some(k => view[k]);
     const filters = `<div class="filters an-filters">
         <select data-an="code" aria-label="부품">${opt("", "모든 부품")}${codes.map(c => opt(c.code, c.name, view.code)).join("")}</select>
-        <details class="more" ${more ? "open" : ""} style="display:inline-block"><summary class="small">더 거르기${more ? " (걸려 있음)" : ""}</summary>
+        <details class="more" ${more ? "open" : ""} style="display:inline-block"><summary class="small">상세 필터${more ? " (걸려 있음)" : ""}</summary>
           <select data-an="group" aria-label="종류">${opt("", "모든 종류")}${meta.groups.map(g => opt(g, g, view.group)).join("")}</select>
           <select data-an="season" aria-label="계절">${opt("", "모든 계절")}${meta.seasons.map(x => opt(x, x, view.season)).join("")}</select>
           <select data-an="months" aria-label="달">${opt("", "모든 달")}${Array.from({ length: 12 }, (_, i) => opt(String(i + 1), (i + 1) + "월", view.months)).join("")}</select>
@@ -1584,7 +1705,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         <div class="scard"><span class="lab">역</span><span class="big">${many.length ? many.map(x => esc(x.station_name)).join("·") : "두드러진 역 없음"}</span><span class="sub">${many.length ? `평소보다 ${many.map(x => xr(x.ratio)).join(" · ")} 많음(같은 부품·같은 나이 기준)` : "모든 역이 평소와 비슷합니다."}</span></div>
         <div class="scard"><span class="lab">시기</span><span class="big">${esc(seas[0].key)} ${xr(seas[0].ratio)}</span><span class="sub">가장 적은 때는 ${esc(seas[seas.length - 1].key)} ${xr(seas[seas.length - 1].ratio)} · 계절별 평소 대비</span></div>
         <div class="scard"><span class="lab">환경</span><span class="big">${wx ? xr(wx.show.r.rr) : "뚜렷하지 않음"}</span><span class="sub">${wx ? esc(wx.label) + (wx.show.tag ? ` (${wx.show.tag})` : "") + (wx.month ? " — 같은 역·같은 달의 다른 해보다" : " — 같은 역·같은 달의 다른 날보다") : "날씨에 따라 확실히 많아지는 때가 아직 안 보입니다."}</span></div>
-        <div class="scard"><span class="lab">바닷가</span><span class="big" title="${esc(tipOf(co))}">${coBig}</span><span class="sub">${coSub}</span></div>
+        <div class="scard"><span class="lab">수변</span><span class="big" title="${esc(tipOf(co))}">${coBig}</span><span class="sub">${coSub}</span></div>
       </section>`;
     }
     let stPanel = "";
@@ -1597,11 +1718,11 @@ details.more[open] > summary { margin-bottom: 10px; }
       const prow = d.parts.map(x => `<tr><td><b>${esc(x.name)}</b> <span class="small muted">${esc(x.group)}${x.unit === "station" ? " · 역 장비" : ""}</span></td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.ratio)}</b></td><td>${ratioBar(x.ratio, x.lo, x.hi, pmax)}</td><td>${vchip(x.verdict)}</td></tr>`).join("");
       const drow = d.doors.map(x => `<tr class="prow" tabindex="0" ${goAttr({ name: "station", st: d.station_id, door: x.door_id })}><td><b>${esc(x.label)}</b></td><td class="num"><b>${x.obs}</b></td><td class="num small muted">${x.exp}</td><td class="small">${x.top_parts.map(t => `${esc(t.name)} ${t.obs}`).join(" · ")}</td></tr>`).join("");
       stPanel = `<div class="panel" id="an-st">
-          <div class="headrow"><h3>${esc(d.station_name)} — 어떤 부품·문이 많이 고장 나나</h3><button type="button" class="linkbtn" data-an-st="">노선 전체로 돌아가기</button></div>
+          <div class="headrow"><h3>${esc(d.station_name)} 부품·문별 고장</h3><button type="button" class="linkbtn" data-an-st="">노선 전체로 돌아가기</button></div>
           <p class="small muted">평소(노선 전체의 같은 부품·같은 나이)와 비교한 값입니다. 확실히 많은 것이 위에 옵니다.</p>
           <div class="scroll"><table class="ptable antable"><thead><tr><th>부품</th><th>평소 대비</th><th></th><th>판정</th></tr></thead><tbody>${prow}</tbody></table></div>
           ${thin.length ? `<p class="small muted" style="margin:6px 0 0">기록이 적어 비교하지 않은 부품 ${thin.length}종: ${thin.map(x => `${esc(x.name)} ${x.obs}건`).join(" · ")}</p>` : ""}
-          <p class="small" style="margin:12px 0 4px"><b>고장이 많은 문</b> <span class="muted">(${esc(d.doors_note)}) · 줄을 누르면 그 문으로</span></p>
+          <p class="small" style="margin:12px 0 4px"><b>고장 잦은 문</b> <span class="muted">(${esc(d.doors_note)}) · 줄을 누르면 그 문으로</span></p>
           <div class="scroll"><table class="ptable antable"><thead><tr><th>문</th><th>고장</th><th>문 하나 평소</th><th>많이 고장 난 부품</th></tr></thead><tbody>${drow}</tbody></table></div>
         </div>${whenPanels(sd.when, d.station_name)}`;
     }
@@ -1612,19 +1733,20 @@ details.more[open] > summary { margin-bottom: 10px; }
       ${filters}
       ${conclusions}
       <div class="panel">
-        <div class="headrow"><h3>어느 역이 많이 고장 나나</h3><span class="small muted">줄을 누르면 그 역 자세히 · 숫자에 마우스를 올리면 범위·건수</span></div>
+        <div class="headrow"><h3>역별 고장</h3><span class="small muted">줄을 누르면 그 역 자세히 · 숫자에 마우스를 올리면 범위·건수</span></div>
         <div class="scroll"><table class="ptable antable"><thead><tr><th>순위</th><th>역</th><th>평소 대비</th><th><span class="small muted" style="display:inline-flex;justify-content:space-between;width:180px"><span>◀ 적음</span><span>|</span><span>많음 ▶</span></span></th><th>판정</th></tr></thead><tbody>${rows}</tbody></table></div>
         <details class="more"><summary class="small">역의 날씨로 설명하면(자세히)</summary>
           <p class="small muted">그 날씨가 다른 역보다 한 단계(1 표준편차) 높은 역은 고장이 평소보다 얼마나 많은가. 역 날씨는 기상 관측소 ${rank.weather_points}곳뿐이라 범위가 넓습니다 — 아래 "언제"의 같은 역 시기별 비교가 더 정확합니다. ${meta.env_filled ? "" : "역 구조·외기 노출은 역환경 파일이 비어 있어 아직 쓰지 않았습니다."}</p>
           <div class="scroll"><table class="ptable antable"><thead><tr><th>날씨</th><th>평소 대비</th><th>판정</th></tr></thead><tbody>${explain}</tbody></table></div>
         </details>
-        ${w && w.station_season ? `<details class="more"><summary class="small">그 계절에만 유독 많은 역</summary>${seasonStationBlock(w)}</details>` : ""}
+        ${w && w.station_season ? `<details class="more"><summary class="small">계절 편중 역</summary>${seasonStationBlock(w)}</details>` : ""}
         ${st ? "" : coastPanel(rank.coast)}
       </div>
       ${stPanel}
       ${w ? whenPanels(w, "노선 전체") : ""}
       ${w ? `<div class="panel"><div class="headrow"><h3>역 × 달</h3><span class="small muted">칸 = 평소 대비 %(빨강 = 많음, 파랑 = 적음) · 역 이름을 누르면 그 역</span></div>
         <div class="scroll"><table class="hgrid heat"><tr><th>역</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}월</th>`).join("")}</tr>${heat}</table></div></div>` : ""}
+      ${pwPanel(pw, pw ? pw.half_n : 50)}
       <div class="panel" id="an-parts">
         <div class="headrow"><h3>부품별 날씨 영향</h3><button type="button" class="btn ghost" data-an-parts>불러오기 (처음엔 몇 초)</button></div>
         <p class="small muted">부품마다 평년보다 습한(더운·추운·바람 센) 날에 같은 역·같은 달 다른 날보다 고장이 얼마나 많은지. 고장이 20건 안 되는 부품은 기록이 더 필요해 재지 않습니다.</p>
@@ -1662,6 +1784,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     });
     const pb = box.querySelector("[data-an-parts]");
     if (pb) pb.addEventListener("click", async () => { pb.disabled = true; try { await loadAnalysisParts(box); } catch (e) { toast(e.message); } finally { pb.disabled = false; } });
+    setupPw(box);
     if (view.ast && !view.keep) { const el = box.querySelector("#an-st"); if (el) el.scrollIntoView({ block: "start" }); }
   }
   // ---------- 교체주기 모델의 날씨 민감도 + 담당자 수동 0 (2026-11-27, psd/calibrate.py, 설계 3장) ----------
@@ -1684,7 +1807,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         ${ws.bundles.map(b => cell(x, b)).join("")}
         <td class="num small">${x.speed_max - x.speed_min > 0.005 ? `${xr(x.speed_min)} ~ ${xr(x.speed_max)}` : '<span class="muted">-</span>'}</td></tr>`).join("");
     return `<div class="panel" id="wsens">
-        <div class="headrow"><h3>날씨가 수명에 주는 영향 <span class="small muted">부품마다 기록으로 배움</span></h3></div>
+        <div class="headrow"><h3>날씨 영향 <span class="small muted">부품마다 기록으로 배움</span></h3></div>
         <p class="small muted">습한(더운·추운·바람 센) 날에 부품이 더 빨리 닳는지를 기록으로 배웁니다. 기록이 충분히 보여 줄 때만 "조금·큼"이 되고, 아니면 "없음"에 머뭅니다. 고장이 ${ws.min_failures}건 안 되는 부품과 날씨 공식이 이미 있는 모터·DCU는 재지 않습니다. "조금·큼"인데 현장에서 보기에 상관없는 날씨면 <b>끄기</b> — 영향을 0으로 고정하고 이력을 남깁니다. 칸에 마우스를 올리면 숫자가 보입니다. 오른쪽 칸은 날씨 때문에 역마다 부품이 닳는 속도가 평균보다 얼마나 빠르거나 느린지입니다.</p>
         <div class="scroll"><table class="ptable antable"><thead><tr><th>부품</th>${ws.bundles.map(b => `<th>${WS_LABEL[b]}</th>`).join("")}<th title="날씨 때문에 역마다 부품이 닳는 속도가 평균보다 얼마나 다른지">역마다 닳는 속도<br><span class="small muted" style="font-weight:400">평균 대비</span></th></tr></thead><tbody>${rows}</tbody></table></div>
       </div>`;
@@ -1783,7 +1906,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const isPre = m => m.trigger === "pretrained";
     const seen = m => isPre(m) ? `앱 기록 안 봄(가상 노선${m.metrics.pretrained ? " " + m.metrics.pretrained.lines + "벌" : ""}로 학습)` : `기록 ~${dotDate(m.data_end)}`;
     const head = a ? `<div class="panel">
-        <div class="headrow"><h2>지금 쓰는 모델 v${a.version}</h2><span class="pill s-green">사용 중</span></div>
+        <div class="headrow"><h2>현재 모델 v${a.version}</h2><span class="pill s-green">사용 중</span></div>
         <p class="small muted">${dotDate(String(a.trained_at).slice(0, 10))} 학습 · ${TRIGGER[a.trigger] || esc(a.trigger)} · ${seen(a)} · 학습 ${a.train_rows.toLocaleString()}행(부품 x 월)</p>
         <p class="small">${esc(a.reason)}</p>
         <div class="scroll"><table><tr><th>검증 기간 ${dotDate(a.metrics.holdout[0])} ~ ${dotDate(a.metrics.holdout[1])}</th><th>AUC</th><th>위험도 상위 100개 중 실제 6개월 안 고장</th></tr>
@@ -1791,7 +1914,7 @@ details.more[open] > summary { margin-bottom: 10px; }
           ${a.metrics.champion ? `<tr${isPre(a) ? ' class="muted"' : ""}><td>그때 쓰던 모델${isPre(a) ? " *" : ""}</td><td class="num">${sc(a.metrics.champion, "auc")}</td><td class="num">${sc(a.metrics.champion)}</td></tr>` : ""}
           <tr><td>기준: 수명을 많이 쓴 순</td><td class="num">${sc(a.metrics.baseline, "auc")}</td><td class="num">${sc(a.metrics.baseline)}</td></tr></table></div>
         ${isPre(a) && a.metrics.champion ? `<p class="small muted">* 그때 쓰던 모델은 이 검증 기간을 학습에 써서 점수가 높게 나옵니다(참고용). 이 모델은 앱 기록을 한 번도 안 본 채로 맞힌 점수라, 처음 보는 현장에서의 성능에 더 가깝습니다.</p>` : ""}
-        <details class="more"><summary>모델이 많이 보는 것</summary><ul class="small" style="margin:0;padding-left:20px">${a.importance.map(([n, v]) => `<li>${esc(n)} <span class="muted">(빼면 AUC ${v.toFixed(3)} 떨어짐)</span></li>`).join("")}</ul></details>
+        <details class="more"><summary>주요 변수</summary><ul class="small" style="margin:0;padding-left:20px">${a.importance.map(([n, v]) => `<li>${esc(n)} <span class="muted">(빼면 AUC ${v.toFixed(3)} 떨어짐)</span></li>`).join("")}</ul></details>
       </div>` : `<div class="panel"><h2>AI 모델 없음</h2><p class="small muted">아직 학습한 모델이 없습니다. 아래 "지금 다시 학습"을 누르거나 <code>python scripts/train_risk_model.py</code>를 실행하세요.</p></div>`;
     const rows = d.models.map(m => `<tr${m.status === "active" ? "" : ' class="muted"'}><td class="num">v${m.version}</td><td class="num small">${String(m.trained_at).replace("T", " ").slice(0, 16)}</td><td class="small">${TRIGGER[m.trigger] || esc(m.trigger)}</td><td class="num small">${isPre(m) ? "앱 기록 안 봄" : "~" + dotDate(m.data_end)}</td>
         <td class="num">${sc(m.metrics.challenger, "auc")}</td><td class="num">${sc(m.metrics.champion, "auc")}${isPre(m) && m.metrics.champion ? ' <span class="muted" title="그때 모델은 검증 기간을 학습에 써서 점수가 높게 나옴">(참고)</span>' : ""}</td><td><span class="pill ${MODEL_STATUS[m.status][1]}">${MODEL_STATUS[m.status][0]}</span></td><td class="small">${esc(m.reason)}</td></tr>`).join("");
@@ -1809,7 +1932,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         ${rows ? `<div class="scroll"><table><tr><th>버전</th><th>학습</th><th>계기</th><th>기록</th><th>새 모델 AUC</th><th>그때 모델 AUC</th><th>결과</th><th>이유</th></tr>${rows}</table></div>` : `<p class="small muted">학습 이력이 없습니다.</p>`}
       </div>
       ${vfPanel(vf, view.vfsc)}
-      <div class="panel"><h3>이 모델은</h3><ul class="small" style="margin:0;padding-left:20px">
+      <div class="panel"><h3>모델 설명</h3><ul class="small" style="margin:0;padding-left:20px">
         <li>문·부품 하나하나의 "앞으로 6개월 안 고장 확률"을 냅니다(그래디언트 부스팅, scikit-learn). 교체주기(역 x 부품 종류마다 하나)와 함께 봅니다.</li>
         <li>매달 1일마다 그 전 기록만으로 부품 특징을 만들고, 그 뒤 6개월 안 고장 여부를 맞히도록 학습합니다.</li>
         <li>지금 기록은 <b>더미 데이터</b>(숨은 정답이 있는 시뮬레이션)라, 점수는 "시뮬레이터 가정이 맞다면"의 성능입니다. 실제 현장 성능은 실제 기록이 와야 압니다.</li>
@@ -1914,7 +2037,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       r.skipped_not_target && `예측 대상이 아닌 소분류 ${n0(r.skipped_not_target)}줄은 건너뛰었습니다(${r.skipped_not_target_by.map(x => `${esc(x.name)} ${n0(x.rows)}`).join(", ")}). 가동문은 가이드레일 장애내용인 줄만 가이드레일로 받습니다.`,
       r.added_tracks && r.added_tracks.length && `기록에 처음 나온 선로의 문을 만듭니다: ${r.added_tracks.map(esc).join(", ")}`,
       r.station_info_changed && r.station_info_changed.length && `역 정보(본부·PSD설치·업체 등)를 고칩니다: ${r.station_info_changed.map(esc).join(", ")}`,
-    ].filter(Boolean).map(t => `<p class="small">${t}</p>`).join("") + (r.warning_count ? `<details class="more"><summary class="small">확인할 것 ${n0(r.warning_count)}건 — 받았지만 양식 규칙과 다른 줄</summary><ul class="small muted" style="margin:0;padding-left:20px">${r.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>${moreNote(r.warnings.length, r.warning_count)}</details>` : "");
+    ].filter(Boolean).map(t => `<p class="small">${t}</p>`).join("") + (r.warning_count ? `<details class="more"><summary class="small">확인 필요 ${n0(r.warning_count)}건</summary><ul class="small muted" style="margin:0;padding-left:20px">${r.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>${moreNote(r.warnings.length, r.warning_count)}</details>` : "");
     const missing = c.missing ? `<div class="panel" style="padding:12px;border-color:${r.missing_warn ? "var(--red)" : "var(--line)"}">
         <b>엑셀에 없는 기록 ${n0(c.missing)}건</b>
         <p class="small ${r.missing_warn ? "err" : "muted"}" style="margin:0">${r.missing_warn ? `꽤 많습니다. 다른 역·기간의 파일을 고른 건 아닌지, 엑셀 ${r.scope.from_row}행(${dotDate(r.scope.from)})처럼 동떨어진 날짜 한 줄 때문에 범위가 넓어진 건 아닌지 확인하세요. ` : ""}비교 범위 안에 있는데 이 엑셀에는 없는 기록입니다. 엑셀에서 지운 기록이 맞을 때만 지우세요.</p>
@@ -2074,7 +2197,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     return st.path
       ? `<div class="panel form" id="lkpanel" data-on="1">
       <div class="headrow"><h2>연동 파일</h2><span class="small muted">${Math.round(st.watch.interval)}초마다 파일을 봅니다 · 반영은 사람이 확인한 뒤에만</span></div>${body}</div>`
-      : `<div class="panel form" id="lkpanel" data-on="0"><details class="more"><summary><b>연동 파일 정하기</b> <span class="small muted">처음 한 번 · 파일이 바뀌면 자동으로 알림</span></summary>${body}</details></div>`;
+      : `<div class="panel form" id="lkpanel" data-on="0"><details class="more"><summary><b>연동 파일 설정</b> <span class="small muted">처음 한 번 · 파일이 바뀌면 자동으로 알림</span></summary>${body}</details></div>`;
   }
   function linkErrorPanel(r, head, extra) {
     const e = r.error;
@@ -2719,7 +2842,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     // 출발값 이름: 날씨 공식이 있는 부품(모터·DCU)만 "날씨로 계산한 값", 나머지는 제조사 권장 10년(2026-11-30 — "날씨 공식"이라 써 놓고 공식이 없다고 하던 모순)
     const startLabel = weather_basis ? "날씨로 계산한 값" : "제조사 권장";
     // 2026-11-02 관리자 검토: 문 하나 고장에 같은 역 문 수십 개 상태가 바뀌는 이유, "고장 N건 반영"이 아래 이력(이 문)과
-    // 다른 이유를 화면에 밝히고, 계산식·Peck 모델 같은 용어는 "계산 자세히" 안으로 접었다
+    // 다른 이유를 화면에 밝히고, 계산식·Peck 모델 같은 용어는 "계산 근거" 안으로 접었다
     return `<div class="drawer-h">
         <div><span class="small muted">${esc(part.station_name)} · ${esc(part.door_label)}</span><h2 id="dw-title">${esc(part.part_name)}</h2><div class="legend">${pill(status)}</div></div>
         <button class="xbtn" type="button" data-close aria-label="닫기">×</button>
@@ -2732,7 +2855,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         </div>
         ${status === "확인_필요" ? `<p class="small">이 부품은 전 역 고장 기록이 ${cal ? cal.type_failures : 0}건뿐이라 수명을 아직 믿기 어렵습니다(기록 부족). 기록이 쌓이면 자동으로 바뀝니다.</p>` : ""}
         <section class="panel">
-          <h3>이 역에서 보통 버티는 기간</h3>
+          <h3>역별 교체주기</h3>
           <div class="cycle"><span class="big">${yr(p.cycle_years)}</span>${cal && cal.failures ? `<span class="pill s-info">이 역 고장 ${cal.failures}건으로 배움</span>` : `<span class="pill s-check">아직 고장 기록 없음</span>`}${cal && cal.manual_years ? `<span class="pill s-amber">담당자가 정한 수명</span>` : ""}</div>
           ${cal ? `${cmpSvg([[startLabel, cal.formula_years, "b0"], ["기록으로 배운 값", cal.years, "b1"]], [[10, "권장 10년"]], "처음 값과 기록으로 배운 값 비교")}` : ""}
           ${cal && cal.capped ? `<p class="small muted">계산상 ${yr(cal.raw_years)}이지만, 여기엔 제조사 권장 10년까지만 적습니다(가능성 계산엔 계산값을 씁니다).</p>` : ""}
@@ -2740,7 +2863,7 @@ details.more[open] > summary { margin-bottom: 10px; }
             ? `처음엔 ${esc(startLabel)}(${yr(cal.formula_years)})에서 출발해, 이 역 ${esc(part.part_name)} 고장 ${cal.failures}건을 보고 고친 값이 <b>${yr(p.cycle_years)}</b>입니다. 대략 ${yr(cal.lo_years)} ~ ${yr(cal.hi_years)} 사이이고, 기록이 쌓일수록 좁아집니다.`
             : `이 역에는 아직 고장 기록이 없어 ${esc(startLabel)}(${yr(cal ? cal.formula_years : p.cycle_years)})을 씁니다. 고장이 기록되면 그에 맞춰 바뀝니다.`}</p>
           <p class="small muted">문마다 따로가 아니라 이 역 ${esc(part.part_name)} 전체의 기록으로 함께 정합니다 — 한 문에서 고장이 나면 같은 역 같은 부품 모두의 가능성이 조금씩 바뀝니다. 수리는 나이를 그대로, 교체는 새것으로 셉니다.</p>
-          ${cal ? `<details class="more"><summary class="small">계산 자세히</summary><ul class="small muted" style="margin:0;padding-left:20px">
+          ${cal ? `<details class="more"><summary class="small">계산 근거</summary><ul class="small muted" style="margin:0;padding-left:20px">
             <li>처음 값을 출발점(사전값)으로 두고, 정비 기록으로 와이블 수명 분포를 베이지안 갱신합니다(지금 기록 비중 약 ${Math.round(cal.data_share * 100)}%).</li>
             <li>형상모수 β = <b>${cal.shape.toFixed(2)}</b> (80% ${cal.shape_lo.toFixed(2)}~${cal.shape_hi.toFixed(2)}): 오래 쓸수록 고장 위험이 얼마나 빨리 커지는지. 1에 가까우면 우연 고장, 3 근처면 마모 고장입니다.</li>
             <li>공식 치우침 κ = <b>×${cal.bias.toFixed(2)}</b>: 전 역 기록으로 볼 때 처음 값을 몇 배로 잡았어야 했는지.</li>
@@ -2750,11 +2873,11 @@ details.more[open] > summary { margin-bottom: 10px; }
           <div class="headrow"><h3>${weather_basis ? `날씨로 계산한 수명 ${yr(cycle.base_years)}` : "날씨 영향"}</h3>${jpill(cycle.judgment)}</div>
           <p class="small">${weather_basis
             ? `이 부품은 습도·기온·일교차에 따라 빨리 닳는 원인이 있어, 이 역 가까운 기상 관측소(${esc(weather_basis.observatory)})의 실제 날씨로 제조사 권장 10년을 줄이거나 늘렸습니다. ${JUDGE[cycle.judgment][2]}`
-            : cycle.judgment === "공식없음" ? "날씨 계산 공식이 없는 부품이라, 습기·더위·추위·바람이 수명에 주는 영향을 고장 기록으로 배웁니다. 부품별로 얼마나 배웠는지는 설정 › \"날씨가 수명에 주는 영향\"에서 봅니다."
+            : cycle.judgment === "공식없음" ? "날씨 계산 공식이 없는 부품이라, 습기·더위·추위·바람이 수명에 주는 영향을 고장 기록으로 배웁니다. 부품별로 얼마나 배웠는지는 설정 › \"날씨 영향\"에서 봅니다."
             : JUDGE.날씨무관[2]}</p>
-          ${weather_basis ? `<details class="more"><summary>계산 자세히(공식·날씨·원인별 비중·출처)</summary>${range}${basis}</details>` : basis}
+          ${weather_basis ? `<details class="more"><summary>계산 근거</summary>${range}${basis}</details>` : basis}
         </section>
-        <section class="panel"><h3>이 부품의 교체·점검 이력 <span class="small muted">${esc(part.door_label)}</span></h3>${hist}</section>
+        <section class="panel"><h3>교체·점검 이력 <span class="small muted">${esc(part.door_label)}</span></h3>${hist}</section>
         ${onStation ? "" : `<button class="linkbtn" ${goAttr({ name: "station", st: part.station_id, ...(part.door_id ? { door: part.door_id } : {}) })}>${esc(part.station_name)} 역 상세로 ›</button>`}
       </div>`;
   }
@@ -2952,7 +3075,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         <div class="filters" style="justify-content:flex-end"><button type="button" class="btn ghost" id="u-csv">이 표 CSV로 받기</button>
           <a class="btn ghost" href="/api/budget-plan/export" download style="text-decoration:none" title="${Y}년 예상: 전체·업체별 시트, 역별 시트, 80% 범위, 방법 설명">${Y}년 예상 엑셀(자세히)</a></div>
       </div>
-      <details class="more"><summary class="small">어떻게 셌나</summary><ul class="small muted" style="margin:6px 0 0;padding-left:20px">
+      <details class="more"><summary class="small">계산 방법</summary><ul class="small muted" style="margin:6px 0 0;padding-left:20px">
         <li>부품 사용 = 조치가 <b>교체</b>(주요 부품) 또는 <b>단순교체</b>(부속 부품)인 건수. 수리·조정·리셋은 부품을 사지 않는 것으로 봅니다.</li>
         <li>지난 해는 정비 기록 그대로입니다. 올해 남은 기간과 ${Y}년은 모델 예상(옅은 색)입니다: 부품 하나하나를 지금 나이에서 출발시켜, 기록으로 배운 수명(역 × 부품, 날씨 반영)으로 500번 굴려 본 평균입니다. 고장 나면 그 부품의 지난 조치 비율대로 교체·수리를 고르고, 수리면 나이가 그대로라 다시 빨리 고장 납니다.</li>
         <li>${Y}년 달별은 한 해 합계를 고장 경향에서 잰 달별 차이로 나눴습니다${r.seasonal ? "" : "(지금은 잴 수 없어 고르게 나눔)"}. 사전조치 교체는 지난 1년 비율로 더합니다.</li>

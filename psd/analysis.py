@@ -51,6 +51,15 @@ CONDITIONS = {
     "thaw": ("얼었다 녹은 날", lambda w: w["thaw_count"] >= 1),
     "wind": ("강풍·비바람", lambda w: (w["wind_hours"] >= 3) | (w["rain_wind_hours"] >= 2)),
 }
+# 역 위치 × 날씨 그래프(2026-11-30): 담당자가 아는 단위의 실측 하루 값. (이름, 단위, 소수 자리, AWS 하루 표 → 값)
+# 비는 하루 값이 0/100이라 역 평균이 "비 온 날 %"가 된다. 빠진 값(NaN)은 평균·비교에서 뺀다
+LOC_WEATHER = {
+    "humid": ("습도", "%", 0, lambda w: w["hm_avg"]),
+    "temp": ("기온", "℃", 1, lambda w: w["ta_avg"]),
+    "rain": ("비 온 날", "%", 0, lambda w: (w["rn_hours"] >= 1).astype(float).where(w["rn_hours"].notna()) * 100),
+    "cond": ("결로 시간", "시간/일", 1, lambda w: w["cond_hours"]),
+    "wind": ("바람(하루 최대 풍속)", "m/s", 1, lambda w: w["ws_max"]),
+}
 
 
 def load_holidays(path: Path = HOLIDAY_FILE) -> dict[date, str]:
@@ -171,6 +180,7 @@ class Panel:
     door_info: dict[int, tuple[int, str]]  # 문 → (역, 위치 이름)
     weather: dict[str, np.ndarray] = field(default_factory=dict)  # 묶음·평년 대비 [역, 날]
     cond: dict[str, np.ndarray] = field(default_factory=dict)  # 날씨 조건 [역, 날] bool
+    raw: dict[str, np.ndarray] = field(default_factory=dict)  # 역 위치 × 날씨 그래프용 실측 하루 값 [역, 날](LOC_WEATHER)
     filled: np.ndarray | None = None  # [역, 날] 날씨 자료 밖이라 다른 해 같은 날로 채움
     holidays: dict[date, str] = field(default_factory=dict)
     rates: dict = field(default_factory=dict)  # (소분류, 나이 구간) → 하루 고장률
@@ -300,6 +310,8 @@ def _attach_weather(panel: Panel, stations) -> None:
         ri = r.reindex(src)
         for key, (_label, rule) in CONDITIONS.items():
             panel.cond[key][i] = rule(ri.fillna(0)).to_numpy(dtype=bool)
+        for key, (_label, _unit, _nd, fn) in LOC_WEATHER.items():
+            panel.raw.setdefault(key, np.full((S, D), np.nan))[i] = fn(ri).to_numpy(dtype=float)
         panel.filled[i] = np.array([s != d for s, d in zip(src, panel.days)])
     panel.weather = {k: pd.DataFrame(v).ffill(axis=1).bfill(axis=1).to_numpy() for k, v in panel.weather.items()}
 
@@ -483,6 +495,212 @@ def coast_compare(panel: Panel, cm: np.ndarray, dm: np.ndarray) -> dict:
     return out
 
 
+def location_weather(panel: Panel, cm: np.ndarray, dm: np.ndarray) -> dict:
+    """역 위치 × 날씨 × 고장(2026-11-30, 고장 경향 탭 맨 위 그래프): 노선 순서대로 역마다 고장 건수와 그 역 날씨(고른 날의 평균).
+
+    날씨마다 두 가지로 연관을 잰다:
+    - 장소: 그 날씨 값이 높은 쪽 역(중간값 위) vs 낮은 쪽 역의 고장 비율(같은 부품·같은 나이 기준, 역 단위 포아송). 역 날씨는 AWS 지점
+      몇 곳 값을 나눠 쓰므로 범위가 넓다.
+    - 시기: 같은 역·같은 달 안에서 그 값이 그 달 중간보다 높은 날 vs 낮은 날(비는 비 온 날 vs 안 온 날). 계절은 빠진다.
+    역마다 기대 고장(평소)이 거의 같아(문 수·나이 구성이 비슷) 그래프는 건수 그대로 그린다 — 평소는 마우스를 올리면 보인다.
+    """
+    from psd.stations import AWS_STATION_NAMES, STATION_BY_ID
+
+    O, E = _sel(panel, cm)
+    S, D = O.shape
+    obs, exp = O[:, dm].sum(axis=1), E[:, dm].sum(axis=1)
+    rows = []
+    for i, sid in enumerate(panel.station_ids):
+        st = STATION_BY_ID.get(sid)
+        rows.append({"station_id": sid, "station_name": panel.station_names[sid], "obs": int(obs[i]), "exp": round(float(exp[i]), 1),
+                     "ratio": round(float(obs[i] / exp[i]), 3) if exp[i] > 0 else None,
+                     "near_water": bool(getattr(st, "near_water", False)),
+                     "aws": AWS_STATION_NAMES.get(getattr(st, "aws_stn", ""), getattr(st, "aws_stn", "")), "weather": {}})
+    strata = np.arange(S)[:, None] * 100000 + panel.ym[None, :]
+    measures = []
+    for key, (label, unit, nd, _fn) in LOC_WEATHER.items():
+        arr = panel.raw.get(key)
+        if arr is None:
+            continue
+        valid, X = high_days(panel, key, dm)
+        vals = np.array([float(arr[i, valid[i]].mean()) if valid[i].any() else math.nan for i in range(S)])
+        for i in range(S):
+            rows[i]["weather"][key] = round(vals[i], nd) if np.isfinite(vals[i]) else None
+        t = mh_rate_ratio(O[valid], E[valid], X[valid], strata[valid])
+        ok = np.isfinite(vals)
+        known = vals[ok]
+        measures.append({"key": key, "label": label, "unit": unit, "decimals": nd,
+                         "mean": float(np.average(known)) if len(known) else None,
+                         "points": len({round(v, 6) for v in known}),
+                         "place": _high_low(panel, obs, exp, vals), "time": {**t, "verdict": verdict(t)}})
+    return {"stations": rows, "measures": measures, "total_obs": int(obs.sum())}
+
+
+def _high_low(panel: Panel, obs: np.ndarray, exp: np.ndarray, vals: np.ndarray) -> dict:
+    """그 날씨 값이 높은 쪽 역(중간값 위) vs 낮은 쪽 역. 지점을 나눠 써서 값이 같은 역이 많으면 '이상'으로 나눈다. 한쪽이 3곳 안 되면 안 잰다."""
+    ok = np.isfinite(vals) & (exp > 0)
+    if ok.sum() < 6:
+        return {"rr": math.nan, "lo": math.nan, "hi": math.nan, "verdict": "모름", "high": [], "low": []}
+    med = float(np.median(vals[ok]))
+    high = vals > med
+    if (high & ok).sum() < 3 or (~high & ok).sum() < 3:
+        high = vals >= med
+    names = lambda m: [panel.station_names[panel.station_ids[i]] for i in np.flatnonzero(m & ok)]  # noqa: E731
+    out = {"high": names(high), "low": names(~high), "cut": med}
+    if (high & ok).sum() < 3 or (~high & ok).sum() < 3:
+        return {**out, "rr": math.nan, "lo": math.nan, "hi": math.nan, "verdict": "모름"}
+    r = poisson_rr(obs[ok], exp[ok], high[ok].astype(float))
+    ratio = lambda m: float(obs[m & ok].sum() / exp[m & ok].sum())  # noqa: E731
+    return {**out, "rr": r["rr"], "lo": r["lo"], "hi": r["hi"], "verdict": verdict(r),
+            "high_obs": int(obs[high & ok].sum()), "low_obs": int(obs[~high & ok].sum()),
+            "high_ratio": ratio(high), "low_ratio": ratio(~high)}
+
+
+def high_days(panel: Panel, key: str, dm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """[역, 날] (쓸 수 있는 날, 그 날씨가 높은 날). 높은 날 = 같은 역·같은 해-달의 중간값보다 높은 날(비는 비 온 날).
+    같은 달 안에서 나누므로 계절은 빠진다. 그 달에 쓸 수 있는 날이 4일 안 되면 모두 '낮은 날'로 둔다."""
+    arr = panel.raw[key]
+    S, D = arr.shape
+    valid = np.broadcast_to(dm, (S, D)) & np.isfinite(arr)
+    if key == "rain":
+        return valid, arr > 0
+    ym = panel.ym
+    X = np.zeros((S, D), dtype=bool)
+    for idx in (np.flatnonzero(ym == u) for u in np.unique(ym)):
+        for i in range(S):
+            v = arr[i, idx][valid[i, idx]]
+            if len(v) >= 4:
+                X[i, idx] = arr[i, idx] > np.median(v)
+    return valid, X
+
+
+# ---------- 역 × 부품 × 날씨: 노선 전체 값과 그 역 기록을 섞는다 (2026-11-30) ----------
+# 역 하나·부품 하나의 고장은 4년에 몇~수십 건이라, 그 역 기록만으로 "비 온 날 몇 % 많다"를 재면 거의 다 '모름'이다.
+# 그래서 노선 전체에서 잰 값(기록이 충분)에서 시작해, 그 역·그 부품 기록이 쌓일수록 그 역 값 쪽으로 옮겨 간다(축소 추정):
+#   역 기록 비중 w = n ÷ (n + K),  섞은 값 = exp(w·log 역 값 + (1−w)·log 노선 값)
+# n = 그 역·그 부품의 (고른 날) 고장 수, K = "역 기록을 반만 믿는 고장 수". K는 담당자가 화면에서 곡선을 보며 정한다
+# (analysis_settings 표). 기록이 제안하는 K(suggest_half_n)도 함께 보여 준다.
+STATION_HALF_N_DEFAULT = 50.0  # 비 온 날처럼 날의 1/4쯤인 조건에서 +50% 차이를 그 역 기록만으로 가리려면 고장 45건쯤 필요
+PART_MIN_OBS = 20  # 노선 전체 고장이 이보다 적은 부품은 노선 값도 믿기 어려워 재지 않는다(part_weather_table과 같은 기준)
+
+
+def _log_se(r: dict) -> tuple[float, float] | None:
+    """비율비 결과 → (log 비율비, log 표준오차). 잴 수 없으면 None."""
+    rr, hi = r.get("rr", math.nan), r.get("hi", math.nan)
+    if not (np.isfinite(rr) and rr > 0 and np.isfinite(hi) and hi > rr):
+        return None
+    return math.log(rr), math.log(hi / rr) / Z80
+
+
+def part_weather_grid(panel: Panel, dm: np.ndarray) -> dict:
+    """날씨 × 부품마다 노선 전체 비율비(A)와, 날씨 × 부품 × 역마다 그 역 기록만으로 잰 비율비(B).
+    둘 다 '같은 역·같은 달에서 그 날씨가 높은 날 ÷ 낮은 날'(high_days)이다. 수백 번 재므로 1초쯤 — 캐시해서 쓴다."""
+    S, C, D = panel.O.shape
+    strata = np.arange(S)[:, None] * 100000 + panel.ym[None, :]
+    route_obs = panel.O[:, :, dm].sum(axis=(0, 2))
+    A: dict = {}
+    B: dict = {}
+    for key in LOC_WEATHER:
+        if key not in panel.raw:
+            continue
+        valid, X = high_days(panel, key, dm)
+        for c in range(C):
+            if route_obs[c] < PART_MIN_OBS:
+                continue
+            Oc, Ec = panel.O[:, c, :], panel.E[:, c, :]
+            A[(key, c)] = _log_se(mh_rate_ratio(Oc[valid], Ec[valid], X[valid], strata[valid]))
+            for s in range(S):
+                v = valid[s]
+                n = int(Oc[s, v].sum())
+                B[(key, c, s)] = (_station_log_se(Oc[s, v], Ec[s, v], X[s, v], panel.ym[v]) if n else None, n)
+    return {"A": A, "B": B, "route_obs": route_obs}
+
+
+def _station_log_se(O: np.ndarray, E: np.ndarray, X: np.ndarray, strata: np.ndarray) -> tuple[float, float] | None:
+    """한 역·한 부품의 비율비(log, 표준오차). 높은 날(또는 낮은 날) 고장이 0건이면 MH가 0·무한대라 잴 수 없는데,
+    그렇다고 빼면 "많은 역만 반영"되어 위로 치우친다 — 그래서 0건이면 양쪽에 0.5건을 더해 잰다(연속성 보정)."""
+    r = _log_se(mh_rate_ratio(O, E, X, strata))
+    if r is not None:
+        return r
+    ok = E > 0
+    O, E, X, strata = O[ok], E[ok], X[ok], strata[ok]
+    both = [u for u in np.unique(strata) if X[strata == u].any() and (~X[strata == u]).any()]  # 높은 날·낮은 날이 다 있는 달만
+    m = np.isin(strata, both)
+    a, b = float(O[m & X].sum()), float(O[m & ~X].sum())
+    n1, n0 = float(E[m & X].sum()), float(E[m & ~X].sum())
+    if a + b == 0 or n1 <= 0 or n0 <= 0:
+        return None
+    return math.log(((a + 0.5) / n1) / ((b + 0.5) / n0)), math.sqrt(1 / (a + 0.5) + 1 / (b + 0.5))
+
+
+def mix(a: tuple[float, float] | None, b: tuple[float, float] | None, n: int, half_n: float) -> dict:
+    """노선 값 a와 그 역 값 b를 역 기록 비중 w = n/(n+K)로 섞는다(log 척도). b를 잴 수 없으면 노선 값 그대로(w = 0)."""
+    if a is None:
+        return {"rr": math.nan, "lo": math.nan, "hi": math.nan, "w": 0.0, "verdict": "모름"}
+    w = n / (n + half_n) if b is not None and n > 0 else 0.0
+    lb, sb = b if b is not None else (0.0, 0.0)
+    m = w * lb + (1 - w) * a[0]
+    se = math.sqrt((w * sb) ** 2 + ((1 - w) * a[1]) ** 2)
+    r = {"rr": math.exp(m), "lo": math.exp(m - Z80 * se), "hi": math.exp(m + Z80 * se)}
+    return {**r, "w": w, "verdict": verdict(r)}
+
+
+def suggest_half_n(grid: dict, min_n: int = 5) -> dict:
+    """기록이 제안하는 K: 역 값이 노선 값에서 잡음보다 얼마나 더 벗어나나(역 사이 진짜 차이 τ²)로 정한다.
+    역 값의 잡음 분산 ≈ c/n이라 w = τ²/(τ² + c/n) = n/(n + c/τ²) → K = c/τ². 진짜 차이가 안 보이면(τ² ≈ 0) 큰 K(노선 값)를 제안한다."""
+    d, noise, cn = [], [], []
+    for (key, c, _s), (b, n) in grid["B"].items():
+        a = grid["A"].get((key, c))
+        if a is None or b is None or n < min_n:
+            continue
+        d.append((b[0] - a[0]) ** 2)
+        noise.append(b[1] ** 2)
+        cn.append(b[1] ** 2 * n)
+    if len(d) < 10:
+        return {"half_n": None, "tau": None, "cells": len(d)}
+    tau2 = max(0.0, float(np.mean(d) - np.mean(noise)))
+    c = float(np.median(cn))
+    k = c / tau2 if tau2 > 0 else math.inf
+    return {"half_n": float(np.clip(k, 5, 500)), "capped": not (5 <= k <= 500), "tau": math.sqrt(tau2), "cells": len(d)}
+
+
+def part_weather_view(panel: Panel, grid: dict, cm: np.ndarray, half_n: float, station_id: int | None = None) -> dict:
+    """화면용 표: 부품(행) × 날씨(열). 역을 고르면 섞은 값과 그 재료(노선 값·역 값·n·w)를, 안 고르면 노선 값만.
+    재료(log 값·표준오차)도 보내 화면에서 기준(K)을 움직이면 바로 다시 섞어 보이게 한다(mix와 같은 식)."""
+    from psd.catalog import PART_TYPES
+
+    by = {p["code"]: p for p in PART_TYPES}
+    s = panel.station_ids.index(station_id) if station_id is not None else None
+    keys = [k for k in LOC_WEATHER if k in panel.raw]
+    rows, thin = [], []
+    for c, code in enumerate(panel.codes):
+        if not cm[c] or (s is not None and panel.n_parts[s, c] == 0):
+            continue
+        if grid["route_obs"][c] < PART_MIN_OBS:
+            thin.append({"code": code, "name": by[code]["name"], "obs": int(grid["route_obs"][c])})
+            continue
+        cells, n_part = {}, 0
+        for key in keys:
+            a = grid["A"].get((key, c))
+            cell = {"a": list(a) if a else None, **_rr_of(a)}
+            if s is not None:
+                b, n = grid["B"].get((key, c, s), (None, 0))
+                n_part = max(n_part, n)
+                cell.update(b=list(b) if b else None, n=n, station=_rr_of(b), route=_rr_of(a), **mix(a, b, n, half_n))
+            else:
+                cell["verdict"] = verdict(cell)
+            cells[key] = cell
+        rows.append({"code": code, "name": by[code]["name"], "group": group_of(by[code]), "route_obs": int(grid["route_obs"][c]),
+                     "n": n_part, "cells": cells})
+    return {"measures": [{"key": k, "label": LOC_WEATHER[k][0]} for k in keys], "parts": rows, "thin": thin}
+
+
+def _rr_of(x: tuple[float, float] | None) -> dict:
+    if x is None:
+        return {"rr": math.nan, "lo": math.nan, "hi": math.nan}
+    return {"rr": math.exp(x[0]), "lo": math.exp(x[0] - Z80 * x[1]), "hi": math.exp(x[0] + Z80 * x[1])}
+
+
 def station_detail(panel: Panel, station_id: int, cm: np.ndarray, dm: np.ndarray) -> dict:
     """한 역: 소분류별 고장 비율(노선 평균 쪽으로 당김), 그 소분류가 잦은 문."""
     from psd.catalog import PART_TYPES
@@ -514,7 +732,7 @@ def station_detail(panel: Panel, station_id: int, cm: np.ndarray, dm: np.ndarray
                       "top_parts": [{"code": c, "name": by[c]["name"], "obs": int(o[panel.codes.index(c)])} for c in top]})
     doors.sort(key=lambda r: (-r["obs"], r["label"]))
     return {"station_id": station_id, "station_name": panel.station_names[station_id], "parts": parts, "doors": doors[:12],
-            "doors_note": "문 고장 수는 전 기간(날 거르기와 상관없음), 기대는 문 하나의 평균"}
+            "doors_note": "고장 수는 고른 조건과 상관없이 전체 기간, '문 하나 보통'은 이 역 문 하나의 평균"}
 
 
 # ---------- 질문 2: 언제 ----------
@@ -577,9 +795,9 @@ def when(panel: Panel, cm: np.ndarray, dm: np.ndarray, station_id: int | None = 
         for lag in range(1, LAG_DAYS):
             avg7[:, lag:] += an[:, :D - lag]
         avg7 /= LAG_DAYS
-        daily_weather.append({"bundle": b, "label": f"평년보다 {label} 높은 날 (같은 달 다른 날 대비)", "same_day": rr(an > 0), "week": rr(avg7 > 0)})
-    calendar = [{"key": "weekend", "label": "토·일 (평일 대비)", **rr(np.broadcast_to(wd >= 5, (S, D)))},
-                {"key": "holiday", "label": "공휴일 (다른 날 대비)", **rr(np.broadcast_to(hol, (S, D)))}]
+        daily_weather.append({"bundle": b, "label": f"평년보다 {label} 점수가 높은 날 (같은 달 다른 날보다)", "same_day": rr(an > 0), "week": rr(avg7 > 0)})
+    calendar = [{"key": "weekend", "label": "토·일 (평일보다)", **rr(np.broadcast_to(wd >= 5, (S, D)))},
+                {"key": "holiday", "label": "공휴일 (다른 날보다)", **rr(np.broadcast_to(hol, (S, D)))}]
 
     # 평년보다 습했던(더웠던 …) 달: 역 × 해-달로 모아 위 1/3 대 아래 1/3, 층 = 역 × 달(1~12월, 다른 해끼리)
     monthly = []
@@ -595,7 +813,7 @@ def when(panel: Panel, cm: np.ndarray, dm: np.ndarray, station_id: int | None = 
         lo_q, hi_q = np.quantile(Ac, [1 / 3, 2 / 3])
         keep = (Ac <= lo_q) | (Ac >= hi_q)
         r = mh_rate_ratio(Oc[keep], Ec[keep], (Ac >= hi_q)[keep], (s_of * 100 + moy)[keep])
-        monthly.append({"bundle": b, "label": f"평년보다 {label} 높았던 달 (낮았던 달 대비)",
+        monthly.append({"bundle": b, "label": f"평년보다 {label} 점수가 높았던 달 (낮았던 달보다)",
                         **{k: (round(v, 3) if isinstance(v, float) and np.isfinite(v) else (v if not isinstance(v, float) else None)) for k, v in r.items()},
                         "verdict": verdict(r)})
 
