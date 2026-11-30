@@ -2858,16 +2858,8 @@ details.more[open] > summary { margin-bottom: 10px; }
   async function vPlan() {
     const [r, u] = await Promise.all([api(`/api/budget-plan`), api(`/api/usage-chart`)]);
     USAGE = u;
-    const Y = r.year, T = r.totals["전체"];  // 위쪽 전체·업체 버튼은 없앴다(2026-11-30) — 업체는 그래프 색과 아래 표에서
-    const rnd = x => Math.round(x).toLocaleString();
-    const about = x => `${x.lo.toLocaleString()}~${x.hi.toLocaleString()}`;
-    const diff = (a, b) => (b >= 5 ? `${a >= b ? "+" : ""}${Math.round((a - b) / b * 100)}%` : "");
-    const ty = T.this_year_expected, ly = T.last_year;
-    const cards = `<section class="scards">
-        <div class="scard"><span class="lab">${Y}년 부품 사용 예상 · 노선 전체</span><span class="big">약 ${rnd(T.next.uses.mean)}<small>개</small></span><span class="sub">대략 ${about(T.next.uses)}개 · 예비 몫은 큰 쪽을 참고</span></div>
-        <div class="scard"><span class="lab">주요 부품 교체 / 부속 교체</span><span class="big">${rnd(T.next.full.mean)}<small>/ ${rnd(T.next.partial.mean)}개</small></span><span class="sub">고장 출동 약 ${rnd(T.next_fail.failures.mean)}건(수리·조정 포함)</span></div>
-        <div class="scard"><span class="lab">올해와 비교</span><span class="big">${ty ? `${diff(T.next.uses.mean, ty.uses) || "비슷"}<small>올해 예상 ${rnd(ty.uses)}개</small>` : "–"}</span><span class="sub">${ly ? `${Y - 2}년 실적 ${rnd(ly.uses)}개 · ` : ""}올해 기록 ${rnd(T.this_year_recorded.uses)}개(~${r.data_end.slice(5).replace("-", "/")})</span></div>
-      </section>`;
+    // 위쪽 전체·업체 버튼과 요약 카드 3장은 빼 달라고 함(2026-11-30) — 같은 숫자가 아래 그래프·표에 있다
+    const Y = r.year;
     const modes = [["year", "연도별"], ["month", "달별"], ["station", "역별"]];
     const mode = modes.some(m => m[0] === view.bmode) ? view.bmode : "year";
     const years = [...new Set([...u.actual.map(x => x[0]).filter(y => y < u.forecast_year), u.forecast_year])].sort();
@@ -2888,7 +2880,6 @@ details.more[open] > summary { margin-bottom: 10px; }
     const tSeg = (key, opts, cur, label) => `<div class="tgroup"><div class="seg" role="group" aria-label="${label}">${opts.map(([k, l]) => `<button type="button" class="segbtn" aria-pressed="${k === cur}" ${goAttr({ ...view, [key]: k, keep: true })}>${esc(l)}</button>`).join("")}</div></div>`;
     return `<section class="view" id="budget">
       <div><h2 style="margin:0">내년 준비</h2><p class="small muted" style="margin:4px 0 0">부품을 몇 개 쓰는지 — 지난 기록과 ${Y}년 예상 · 연간 예산·자재 계획용 · 지금은 <b>더미 데이터</b> 결과</p></div>
-      ${cards}
       <div class="panel" id="usage">
         <div class="headrow"><div><h3 style="margin:0">${title}</h3><span class="small muted">${sub} · 막대에 마우스를 올리거나 누르면 부품별</span></div>
           <div class="filters">${modeSeg}</div></div>
