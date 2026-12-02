@@ -52,13 +52,15 @@ CONDITIONS = {
     "wind": ("강풍·비바람", lambda w: (w["wind_hours"] >= 3) | (w["rain_wind_hours"] >= 2)),
 }
 # 역 위치 × 날씨 그래프(2026-11-30): 담당자가 아는 단위의 실측 하루 값. (이름, 단위, 소수 자리, AWS 하루 표 → 값)
-# 비는 하루 값이 0/100이라 역 평균이 "비 온 날 %"가 된다. 빠진 값(NaN)은 평균·비교에서 뺀다
+# 2026-12-01 사용자: 이름은 양 + 단위로(습도·기온·강수량·결로·풍속). 비는 하루 강수량(mm) — 역 평균은 하루 평균 강수량.
+# 시기 비교의 "비 온 날"(high_days: 강수량 > 0)은 예전 정의(비 온 시간 ≥ 1)와 날짜가 똑같다(AWS 자료 30,623일 중 불일치 0).
+# 빠진 값(NaN)은 평균·비교에서 뺀다
 LOC_WEATHER = {
     "humid": ("습도", "%", 0, lambda w: w["hm_avg"]),
     "temp": ("기온", "℃", 1, lambda w: w["ta_avg"]),
-    "rain": ("비 온 날", "%", 0, lambda w: (w["rn_hours"] >= 1).astype(float).where(w["rn_hours"].notna()) * 100),
-    "cond": ("결로 시간", "시간/일", 1, lambda w: w["cond_hours"]),
-    "wind": ("바람(하루 최대 풍속)", "m/s", 1, lambda w: w["ws_max"]),
+    "rain": ("강수량", "mm/일", 1, lambda w: w["rn_sum"]),
+    "cond": ("결로", "시간/일", 1, lambda w: w["cond_hours"]),
+    "wind": ("풍속", "m/s", 1, lambda w: w["ws_max"]),
 }
 
 

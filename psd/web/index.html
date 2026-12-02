@@ -223,6 +223,24 @@ button.scard:hover { border-color: var(--accent); }
 .wtable .late { color: var(--red); font-weight: 700; }
 /* 폰 폭에선 남은 기간이 화면 밖으로 밀리지 않게 대상·예정일 칸을 뺀다(예정일은 남은 기간에 마우스를 올리면 나옴) */
 @media (max-width: 640px) { .wtable .opt { display: none; } }
+/* 첫 화면 "이번 달 할 일"(2026-12-01) */
+.fresh { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; font-size: 0.9rem; }
+.fresh.stale { border-color: color-mix(in srgb, var(--amber-dot) 60%, var(--line)); background: color-mix(in srgb, var(--amber-dot) 9%, var(--surface)); }
+.fresh .stale-note { font-size: 0.85rem; }
+.chg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .chg-grid { grid-template-columns: 1fr; } }
+.chg-h { margin: 0 0 6px; font-size: 0.92rem; }
+.chg-h.up { color: var(--red); }
+.chg-h.down { color: var(--muted); }
+.pgrp { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
+.pgrp > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: minmax(150px, 1.2fr) minmax(0, 1.6fr) auto; align-items: center; gap: 6px 16px; padding: 12px 14px; }
+.pgrp > summary::-webkit-details-marker { display: none; }
+.pgrp > summary:hover { background: var(--surface-2); }
+.pgrp > summary .pg-name::before { content: "▸ "; color: var(--muted); }
+.pgrp[open] > summary .pg-name::before { content: "▾ "; }
+.pgrp[open] > summary { border-bottom: 1px solid var(--line); }
+.pgrp .scroll { padding: 4px 8px 8px; }
+@media (max-width: 640px) { .pgrp > summary { grid-template-columns: 1fr; } }
 .side { display: flex; flex-direction: column; gap: 18px; }
 .recs { display: flex; flex-direction: column; }
 .recs .rec { font-size: 0.86rem; padding: 9px 0; border-bottom: 1px solid var(--line); }
@@ -441,6 +459,8 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .lockey .kdot { width: 9px; height: 9px; border-radius: 50%; background: var(--s2); }
 .lockey .kcoast { width: 14px; height: 12px; background: var(--accent-soft); border: 1px solid var(--line); }
 #an-loc .lc .hit { cursor: pointer; }
+#an-loc .wxv { font-size: 13px; font-weight: 800; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; pointer-events: none; opacity: 0; }
+#an-loc .hitg:hover .wxv, #an-loc .hitg:focus-within .wxv { opacity: 1; }
 /* 역 × 부품 × 날씨 + 섞는 기준(2026-11-30) */
 .pwtable td.pwc { min-width: 58px; }
 .pww { display: inline-block; width: 48px; height: 6px; border-radius: 3px; background: var(--gray-soft); vertical-align: middle; overflow: hidden; }
@@ -463,7 +483,8 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .uchart { position: relative; }
 .usvg { width: 100%; height: auto; display: block; }
 .usvg .ax { fill: var(--muted); font-size: 11px; font-family: var(--font-body); }
-.usvg .uval { fill: var(--ink); font-size: 11px; font-weight: 700; font-family: var(--font-body); }
+.usvg .uval { fill: var(--ink); font-weight: 500; font-family: var(--font-body); }
+.usvg .uval.est { font-style: italic; fill: var(--muted); }
 .usvg .ug { stroke: var(--line); stroke-width: 1; opacity: .6; }
 .usvg .ubase { stroke: var(--muted); stroke-width: 1; }
 .usvg .uhit { fill: transparent; }
@@ -503,7 +524,25 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .upop .hst { margin: 2px 0 6px 10px; padding-left: 6px; border-left: 2px solid var(--line); }
 .upop .hrow.sub { font-size: 0.74rem; line-height: 1.45; }
 .upop .hrow.sub .htrk { height: 6px; }
-.yidx { flex-wrap: wrap; }
+/* 부품 줄 사이 아주 연한 구분선(2026-12-01) */
+.upop .hgrp > .hrow, .upop .hgrp > .hdet { border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent); }
+.upop .hgrp > .hrow:last-child, .upop .hgrp > .hdet:last-child { border-bottom: 0; }
+#lkcmp:empty, #cmp:empty { display: none; }
+/* 기록 입력(2026-12-01) */
+.egrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
+.egrid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); }
+.egrid label[hidden] { display: none; }
+.egrid input, .egrid select { font: inherit; color: var(--ink); }
+.egrid .eline { display: flex; align-items: center; gap: 4px; }
+.egrid .eline select { flex: 1; }  /* 빈 비교 칸이 칸 사이 간격만 만들지 않게 */
+.ypick { position: relative; display: flex; align-items: center; gap: 8px; }
+.ypick-btn { appearance: none; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; cursor: pointer; }
+.ypick-btn:hover, .ypick-btn[aria-expanded="true"] { border-color: var(--accent); }
+.ypick-list { position: absolute; top: calc(100% + 4px); left: 0; z-index: 6; min-width: 160px; max-height: 280px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); padding: 4px; display: flex; flex-direction: column; }
+.ypick-list[hidden] { display: none; }
+.ypick-list button { appearance: none; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 3px; text-align: left; padding: 6px 10px; cursor: pointer; }
+.ypick-list button:hover, .ypick-list button:focus-visible { background: var(--surface-2); outline: none; }
+.ypick-list button[aria-selected="true"] { background: var(--accent-soft); font-weight: 700; }
 /* 내년 준비 표 버튼: 줄(부품별·역별)과 업체 두 묶음을 세로선으로 나눈다 */
 .tctl { gap: 8px 18px; }
 .tgroup { display: inline-flex; align-items: center; gap: 8px; }
@@ -616,12 +655,12 @@ details.more[open] > summary { margin-bottom: 10px; }
     <span class="badge" aria-hidden="true">동해</span><h1>스크린도어 교체 관리</h1>
     <span class="asof" id="asof"></span>
     <nav class="tabs" role="tablist">
-      <button class="tab" id="tab-home" role="tab" aria-selected="true">챙길 것</button>
-      <button class="tab" id="tab-route" role="tab" aria-selected="false">역</button>
-      <button class="tab" id="tab-plan" role="tab" aria-selected="false">내년 준비</button>
-      <button class="tab" id="tab-analysis" role="tab" aria-selected="false">고장 경향</button>
-      <button class="tab" id="tab-records" role="tab" aria-selected="false">기록 올리기</button>
-      <button class="tab" id="tab-ai" role="tab" aria-selected="false" title="상태 기준·날씨 학습·AI 모델">⚙ 설정</button>
+      <button class="tab" id="tab-home" role="tab" aria-selected="true">이번 달 점검</button>
+      <button class="tab" id="tab-route" role="tab" aria-selected="false">역별 현황</button>
+      <button class="tab" id="tab-plan" role="tab" aria-selected="false">내년 부품 수량</button>
+      <button class="tab" id="tab-analysis" role="tab" aria-selected="false">날씨·고장</button>
+      <button class="tab" id="tab-records" role="tab" aria-selected="false">정비기록</button>
+      <button class="tab" id="tab-ai" role="tab" aria-selected="false" title="상태 기준·날씨 학습·AI 모델">⚙ AI 관리</button>
     </nav>
     <button class="themebtn" id="theme-btn" type="button" role="switch" aria-checked="false"><span class="theme-label">밝은 화면</span><span class="sw" aria-hidden="true"><span class="knob"></span></span></button>
   </div>
@@ -811,6 +850,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         break;
       default:
         path = "/home";
+        if (v.hv) q.set("v", v.hv);
         if (v.hs) q.set("s", v.hs);
         if (v.hst) q.set("st", v.hst);
         if (v.hpart) q.set("part", v.hpart);
@@ -835,6 +875,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       switch (parts[0]) {
         case "home": {
           const v = { name: "home" };
+          if (q.get("v") === "list") v.hv = "list";
           if (STATE[q.get("s")]) v.hs = q.get("s");
           if (q.get("st")) v.hst = Number(q.get("st"));
           if (q.get("part")) v.hpart = q.get("part");
@@ -1045,6 +1086,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     });
     const hw = app.querySelector("#home-work");
     if (hw) setupHomeWork(hw);
+    app.querySelectorAll("[data-scroll]").forEach(b => b.addEventListener("click", () => { const el = document.getElementById(b.dataset.scroll); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }));
     const ps = app.querySelector("#partsum");
     if (ps) setupPartSummary(ps);
     const an = app.querySelector("#analysis");
@@ -1055,6 +1097,8 @@ details.more[open] > summary { margin-bottom: 10px; }
     if (ub) setupUsage(ub);
     const srb = app.querySelector("#srules");
     if (srb) setupStatusRules(srb);
+    const ef = app.querySelector("#entryform");
+    if (ef) setupEntry(ef);
     const xf = app.querySelector("#xlsxform");
     if (xf) setupUploadForm(xf);
     const lkb = app.querySelector("#lkbox");
@@ -1181,10 +1225,77 @@ details.more[open] > summary { margin-bottom: 10px; }
         ${all ? "" : `<p class="small muted" id="h-more" hidden><span></span><button class="linkbtn" style="padding:0" ${goAttr({ name: "work" })}>전체 보기 ›</button></p>`}
       </div>`;
   }
+  // ---------- 첫 화면 "이번 달 할 일"(2026-12-01) ----------
+  // 담당자의 한 달 흐름에 맞춘 순서: 데이터가 언제까지인지 → 이번 달 할 일(점검표) → 지난 반영 이후 바뀐 것 → 부품별로 챙길 것 → 반복 고장 의심 문.
+  // 숫자는 다른 화면과 같은 상태(앞으로 6개월 고장 가능성)를 그대로 쓴다 — 새 숫자를 만들지 않는다.
+  const STALE_DAYS = 45;  // 마지막 기록이 이보다 오래되면 "새 기록을 반영하세요"(한 달에 한 번 반영 기준)
+  const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+  function homeFresh(h) {
+    const d = h.data, b = d.last_batch;
+    if (!d.records) return `<div class="fresh stale"><span><b>정비기록 없음</b></span><button class="linkbtn" style="padding:0" ${goAttr({ name: "records" })}>정비기록 올리기 ›</button></div>`;
+    const gap = daysBetween(d.to, h.today);
+    const last = b ? ` · 마지막 반영 <b>${dotDate(b.uploaded_at.slice(0, 10))}</b> <span class="muted">(${b.source === "link" ? "연동 파일" : "화면에서 올림"})</span>` : "";
+    const stale = gap > STALE_DAYS ? `<span class="stale-note">마지막 기록 <b>${gap}일 전</b> — 새 기록 반영 필요</span>` : "";
+    return `<div class="fresh ${stale ? "stale" : ""}"><span>정비기록 <b>${dotDate(d.from)} ~ ${dotDate(d.to)}</b> · ${d.records.toLocaleString()}건${last}${stale ? "<br>" + stale : ""}</span>
+      <button class="linkbtn" style="padding:0;white-space:nowrap" ${goAttr({ name: "records" })}>정비기록 올리기 ›</button></div>`;
+  }
+  function homeChanges(h) {
+    const c = h.changes;
+    if (!c) return "";
+    const SHOW = 8;
+    const row = (g, up) => {
+      const moved = up ? [g.to_high && `${g.to_high}개 → 높음`, g.to_mid && `${g.to_mid}개 → 보통`] : [g.to_mid && `${g.to_mid}개 높음 → 보통`, g.to_low && `${g.to_low}개 → 낮음`];
+      return `<tr tabindex="0" ${goAttr({ name: "station", st: g.station_id, plist: g.part_type_code })}><td><b>${esc(g.station_name)}</b></td><td>${esc(g.part_name)}</td><td>${moved.filter(Boolean).join(" · ")}</td><td class="num">${pct(g.prob_before)} → <b>${pct(g.prob)}</b></td></tr>`;
+    };
+    const list = (gs, up, title, empty) => `<div style="min-width:0"><h4 class="chg-h ${up ? "up" : "down"}">${title} <span class="num">${gs.length}곳</span></h4>
+      ${gs.length ? `<div class="scroll"><table class="wtable"><thead><tr><th>역</th><th>부품</th><th>몇 개가</th><th title="그 역 그 부품에서 가장 높은 곳">가능성</th></tr></thead><tbody>${gs.slice(0, SHOW).map(g => row(g, up)).join("")}</tbody></table></div>
+        ${gs.length > SHOW ? `<p class="small muted" style="margin:4px 0 0">외 ${gs.length - SHOW}곳</p>` : ""}` : `<p class="small muted" style="margin:0">${empty}</p>`}</div>`;
+    const b = c.batch;
+    return `<section class="panel"><div class="headrow"><h3>지난 반영 이후 바뀐 것</h3>
+        <span class="small muted">${dotDate(b.uploaded_at.slice(0, 10))} 반영 전과 비교</span></div>
+      <div class="chg-grid">${list(c.up, true, "새로 챙길 것", "새로 높음·보통이 된 부품이 없습니다.")}${list(c.down, false, "내려간 것", "내려간 부품이 없습니다.")}</div></section>`;
+  }
+  // 부품별로 묶은 챙길 것: 같은 부품이 역마다 줄을 차지하지 않게 부품 한 줄로 보이고, 펼치면 역별 줄(눌러서 역 상세)
+  function partStationRow(x) {
+    const mix = [["빨강", "높음"], ["노랑", "보통"]].filter(([k]) => x.counts[k]).map(([k, l]) => `${l} ${x.counts[k]}`).join(" · ");
+    const where = x.count > 1 ? `문 ${x.count}개 <span class="small muted">(${mix})</span>` : esc(x.location);
+    const rep = x.repeat ? ` <span class="pill s-rep" title="이 중 반복 고장 의심 문 ${x.repeat}곳">↻ 반복 의심 ${x.repeat}</span>` : "";
+    const exp = x.expected >= 0.95 ? `약 ${Math.round(x.expected)}건` : "1건 미만";
+    return `<tr tabindex="0" ${goAttr(workTarget(x))}><td>${pill(x.status)}</td><td><b>${esc(x.station_name)}</b>${rep}</td><td>${where}</td><td class="num"><b>${pct(x.prob)}</b></td><td class="num opt muted">${exp}</td></tr>`;
+  }
+  function homeParts(h, wi) {
+    const hot = h.parts.filter(p => p.counts.빨강 + p.counts.노랑);
+    const unknown = h.parts.filter(p => !(p.counts.빨강 + p.counts.노랑) && p.counts.확인_필요);
+    const calm = h.parts.filter(p => !(p.counts.빨강 + p.counts.노랑) && !p.counts.확인_필요);
+    const byPart = {};
+    wi.items.forEach(x => { if (x.counts.빨강 + x.counts.노랑) (byPart[x.part_type_code] ||= []).push(x); });
+    const block = (p, i) => `<details class="pgrp" ${i === 0 ? "open" : ""}><summary>
+        <span class="pg-name"><b>${esc(p.name)}</b> <span class="small muted">${esc(p.group)}</span></span>
+        <span class="pg-cnt">${p.counts.빨강 ? `${pill("빨강")} <b class="num">${p.counts.빨강}</b>` : ""}${p.counts.노랑 ? ` ${pill("노랑")} <b class="num">${p.counts.노랑}</b>` : ""}<span class="small muted"> / ${p.total.toLocaleString()}개 · ${p.stations}개 역</span></span>
+        <span class="pg-exp small" title="노선 전체 가능성 합 — 예비품 가늠용">6개월 예상 고장 <b>약 ${Math.round(p.expected).toLocaleString()}건</b></span></summary>
+      <div class="scroll"><table class="wtable"><thead><tr><th>상태</th><th>역</th><th>어디</th><th title="그 역에서 가장 높은 곳">가능성</th><th class="opt" title="그 역 그 부품 전체">6개월 예상 고장</th></tr></thead>
+        <tbody>${(byPart[p.code] || []).map(partStationRow).join("")}</tbody></table></div></details>`;
+    const names = ps => ps.map(p => esc(p.name)).join(", ");
+    return `${hot.length ? hot.map(block).join("") : `<div class="items-empty"><b>높음·보통인 부품이 없습니다.</b></div>`}
+      ${calm.length ? `<p class="small muted" style="margin:0">모두 낮음 ${calm.length}종: ${names(calm)}</p>` : ""}
+      ${unknown.length ? `<p class="small muted" style="margin:0">기록 부족 ${unknown.length}종: ${names(unknown)}</p>` : ""}`;
+  }
+  function homeRepeat(h) {
+    const ds = h.repeat.doors, y = h.repeat.rule.window_years, SHOW = 8;
+    if (!ds.length) return "";
+    const row = d => `<tr tabindex="0" ${goAttr({ name: "station", st: d.station_id, side: d.side, door: d.door_id })}><td><b>${esc(d.station_name)}</b></td><td>${esc(d.label)}</td>
+      <td class="num"><b>${d.failures}건</b> <span class="small muted">(다른 문 평균 ${d.peer_mean == null ? "-" : d.peer_mean.toFixed(1)})</span></td>
+      <td class="small">${d.by_part.slice(0, 3).map(p => `${esc(p.name)} ${p.count}`).join(" · ")}${d.by_part.length > 3 ? " …" : ""}</td><td class="num opt">${dotDate(d.last)}</td></tr>`;
+    const head = `<thead><tr><th>역</th><th>문</th><th>최근 ${y}년 고장</th><th>고장 난 부품</th><th class="opt">마지막 고장</th></tr></thead>`;
+    return `<section class="panel" id="h-repeat"><div class="headrow"><h3><span class="pill s-rep">↻</span> 반복 고장 의심 문 ${ds.length}곳</h3>
+        <span class="small muted">문 자체(설치·정렬) 점검</span></div>
+      <div class="scroll"><table class="wtable">${head}<tbody>${ds.slice(0, SHOW).map(row).join("")}</tbody></table></div>
+      ${ds.length > SHOW ? `<details class="more"><summary>나머지 ${ds.length - SHOW}곳 보기</summary><div class="scroll"><table class="wtable">${head}<tbody>${ds.slice(SHOW).map(row).join("")}</tbody></table></div></details>` : ""}</section>`;
+  }
   async function vHome() {
-    const [wi, data] = await Promise.all([api("/api/work-items"), api("/api/stations")]);
-    const live = data.stations.filter(s => s.in_service);
-    const t = data.totals, exp6 = live.reduce((a, s) => a + (s.expected || 0), 0);
+    const [h, wi, data] = await Promise.all([api("/api/home"), api("/api/work-items"), api("/api/stations")]);
+    const t = data.totals;
+    const hiSt = data.stations.filter(s => s.in_service && s.counts.빨강).length;
     const map = `<section class="map" aria-label="노선 상태">
         <div class="map-head"><h3>노선 상태</h3></div>
         <div class="map-scroll"><div class="rail">${data.stations.map(s => {
@@ -1195,16 +1306,25 @@ details.more[open] > summary { margin-bottom: 10px; }
         }).join("")}</div></div>
         <div class="maplegend"><span><i style="background:color-mix(in srgb, var(--red) 82%, var(--surface))"></i>고장 가능성 높은 부품 있음</span><span><i style="background:color-mix(in srgb, var(--amber-dot) 82%, var(--surface))"></i>보통 있음</span><span><i style="border:3px solid var(--map-line)"></i>낮음</span>${data.stations.some(s => !s.in_service) ? `<span><i style="border:2px dashed var(--line)"></i>개통 전</span>` : ""}</div>
       </section>`;
+    const nRep = h.repeat.doors.length;
     const cards = `<section class="scards">
-        <div class="scard"><span class="lab">${pill("빨강")} 고장 가능성 ${pct(STATUS_DEFAULT.high_prob)} 이상</span><span class="big">${t.빨강.toLocaleString()}<small>개 부품</small></span><span class="sub">먼저 점검하거나 예비품을 챙길 것</span></div>
+        <div class="scard"><span class="lab">${pill("빨강")} 고장 가능성 ${pct(STATUS_DEFAULT.high_prob)} 이상</span><span class="big">${t.빨강.toLocaleString()}<small>개 부품 · ${hiSt}개 역</small></span><span class="sub">먼저 점검하거나 예비품을 챙길 것</span></div>
         <div class="scard"><span class="lab">${pill("노랑")} ${pct(STATUS_DEFAULT.mid_prob)} 이상</span><span class="big">${t.노랑.toLocaleString()}<small>개 부품</small></span><span class="sub">다음 정기 점검 때 같이 볼 것</span></div>
-        <div class="scard"><span class="lab">앞으로 6개월 예상 고장</span><span class="big">약 ${Math.round(exp6).toLocaleString()}<small>건 · 노선 전체</small></span><span class="sub">부품마다 가능성을 더한 값 · 자세한 건 <button class="linkbtn" style="padding:0" ${goAttr({ name: "plan" })}>내년 준비 ›</button></span></div>
+        <button type="button" class="scard" data-scroll="h-repeat" ${nRep ? "" : "disabled"}><span class="lab"><span class="pill s-rep">↻</span> 반복 고장 의심 문</span><span class="big">${nRep}<small>곳</small></span><span class="sub">${nRep ? "아래 목록 ›" : "없음"}</span></button>
       </section>`;
+    const byList = view.hv === "list";
+    const toggle = `<div class="seg" role="group" aria-label="챙길 것 보기 방식">${[["", "부품별"], ["list", "역별 목록"]].map(([v, l]) => `<button type="button" class="segbtn" aria-pressed="${(view.hv || "") === v}" ${goAttr({ name: "home", hv: v || undefined, keep: true })}>${l}</button>`).join("")}</div>`;
     return `<section class="view">
+      ${homeFresh(h)}
       ${map}
-      <div><h2 style="margin:0">앞으로 6개월 챙길 것</h2><p class="small muted" style="margin:4px 0 0">고장 기록과 날씨로 배운 수명으로, 지금 나이까지 버틴 부품이 앞으로 6개월 안에 고장 날 가능성을 냈습니다. 높은 순서입니다. 지금은 <b>더미 데이터</b> 결과입니다.</p></div>
+      <div class="headrow"><div><h2 style="margin:0">이번 달 할 일</h2><p class="small muted" style="margin:4px 0 0">6개월 안 고장 가능성 · 더미 데이터</p></div>
+        <div class="filters"><a class="btn" href="/api/checklist?level=all" download style="text-decoration:none" title="업체 → 역 → 문 순서 · 점검 결과·조치·점검자 칸이 비어 있는 엑셀 · 반복 고장 의심 문 시트 포함">점검표 내려받기 (높음·보통)</a>
+          <a class="btn ghost" href="/api/checklist?level=high" download style="text-decoration:none">높음만</a></div></div>
       ${cards}
-      ${workList(wi, data, false)}
+      ${homeChanges(h)}
+      <section style="display:flex;flex-direction:column;gap:10px;min-width:0"><div class="headrow"><h3 style="margin:0">챙길 부품</h3>${toggle}</div>
+        ${byList ? workList(wi, data, false) : homeParts(h, wi)}</section>
+      ${homeRepeat(h)}
     </section>`;
   }
 
@@ -1229,7 +1349,7 @@ details.more[open] > summary { margin-bottom: 10px; }
   async function vWork() {
     const [wi, data] = await Promise.all([api("/api/work-items"), api("/api/stations")]);
     return `<section class="view">
-      <nav class="crumbs"><button ${goAttr({ name: "home" })}>챙길 것</button><span>›</span><span>전체</span></nav>
+      <nav class="crumbs"><button ${goAttr({ name: "home" })}>이번 달 점검</button><span>›</span><span>전체</span></nav>
       <h2>앞으로 6개월 챙길 것 — 전체</h2>
       ${legend(data.totals.확인_필요)}
       ${workList(wi, data, true)}
@@ -1526,14 +1646,14 @@ details.more[open] > summary { margin-bottom: 10px; }
   // x = 역(노선 순서), 위 = 고장 건수, 아래 = 그 역 날씨. 축 두 개를 한 그래프에 겹치지 않는다 — 눈금을 어떻게 잡느냐에 따라
   // 관계가 있어 보이기도 없어 보이기도 해서, 역 칸을 같이 쓰는 그래프 두 개를 위아래로 붙인다. 종합 = 날씨 5가지를 줄마다 색으로.
   const LOC_ORDER = ["all", "humid", "temp", "rain", "cond", "wind"];
-  const LOC_SHORT = { all: "종합", humid: "습도", temp: "기온", rain: "비", cond: "결로", wind: "바람" };
+  const LOC_SHORT = { all: "종합", humid: "습도", temp: "기온", rain: "강수량", cond: "결로", wind: "풍속" };
   // [역 쪽 높은/낮은, 날 쪽 높은/낮은]
   const LOC_WORDS = {
     humid: ["습도가 높은 역", "낮은 역", "습도가 높은 날", "낮은 날"],
     temp: ["기온이 높은 역", "낮은 역", "기온이 높은 날", "낮은 날"],
-    rain: ["비 오는 날이 많은 역", "적은 역", "비 온 날", "안 온 날"],
+    rain: ["강수량이 많은 역", "적은 역", "비 온 날", "안 온 날"],
     cond: ["결로 시간이 긴 역", "짧은 역", "결로 시간이 긴 날", "짧은 날"],
-    wind: ["바람이 센 역", "약한 역", "바람이 센 날", "약한 날"],
+    wind: ["풍속이 센 역", "약한 역", "바람이 센 날", "약한 날"],
   };
   let lastLoc = null;
   const fmtW = (m, v) => v == null ? "-" : Number(v).toFixed(m.decimals) + (m.unit === "%" || m.unit === "℃" ? m.unit : " " + m.unit);
@@ -1553,6 +1673,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const coast = st.map((s, i) => s.near_water ? `<rect x="${(L + colW * i).toFixed(1)}" y="${T}" width="${(colW + 0.5).toFixed(1)}" height="${y2bot - T + 4}" fill="var(--accent-soft)"/>` : "").join("");
     const grid1 = ticks.map((t, k) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y1(t)}" y2="${y1(t)}"/><text class="ax" x="${L - 6}" y="${y1(t) + 4}" text-anchor="end">${t}${k === ticks.length - 1 ? "건" : ""}</text>`).join("");
     const bw = Math.min(22, colW * 0.62);
+    const valAt = [];  // 날씨 하나를 골랐을 때 역마다 [점 y, 값 글자] — 마우스를 올리면 점 위에 띄운다
     const barPath = (x, y, w, h) => { const r = Math.min(4, h, w / 2); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; };
     const bars = st.map((s, i) => s.obs > 0 ? `<path d="${barPath(cx(i) - bw / 2, y1(s.obs), bw, y1bot - y1(s.obs))}" fill="var(--s1)" ${selSt && s.station_id !== selSt ? 'opacity="0.35"' : ""}/>` : "").join("");
     // 날씨 하나 = 꺾은선 그래프 하나(그 날씨 단위의 세로축). 종합은 5개를 위아래로 쌓는다(2026-11-30 사용자: 표 말고 각각 그래프로)
@@ -1570,6 +1691,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       const grid = ticks.map(t => `<line class="grid" x1="${L}" x2="${W - R}" y1="${yy(t)}" y2="${yy(t)}"/><text class="ax" x="${L - 6}" y="${yy(t) + 4}" text-anchor="end">${esc(fmtW(mm, t))}</text>`).join("");
       const meanLine = mm.mean != null ? `<line x1="${L}" x2="${W - R}" y1="${yy(mm.mean)}" y2="${yy(mm.mean)}" stroke="var(--sref)" stroke-dasharray="4 4"/><text class="ax" x="${W - R}" y="${yy(mm.mean) - 5}" text-anchor="end">평균 ${esc(fmtW(mm, mm.mean))}</text>` : "";
       const pts = v.map((x, i) => x == null ? null : `${cx(i).toFixed(1)},${yy(x).toFixed(1)}`).filter(Boolean).join(" ");
+      if (!compact) v.forEach((x, i) => { if (x != null) valAt[i] = [yy(x), fmtW(mm, x).replace(" 시간/일", "시간").replace(" mm/일", "mm")]; });
       const dots = v.map((x, i) => x == null ? "" : `<circle cx="${cx(i)}" cy="${yy(x)}" r="${compact ? 4 : 4.5}" fill="var(--wx-${mm.key})" stroke="var(--surface)" stroke-width="2" ${selSt && st[i].station_id !== selSt ? 'opacity="0.4"' : ""}/>`).join("");
       const title = compact ? `<text class="lab" x="${L + 4}" y="${top - 6}" style="font-weight:700">${esc(mm.label)} <tspan class="ax" style="font-weight:400">(${esc(mm.unit)})</tspan></text>` : "";
       return title + grid + meanLine + `<polyline class="ln" points="${pts}" style="stroke:var(--wx-${mm.key})"/>` + dots;
@@ -1600,11 +1722,18 @@ details.more[open] > summary { margin-bottom: 10px; }
     const lower = key === "all" ? combined() : m ? plot(m, y2top, H2, false) : "";
     const xlab = st.map((s, i) => `<text class="ax" transform="translate(${cx(i)},${y2bot + 12}) rotate(-45)" text-anchor="end" style="font-size:11px${s.station_id === selSt ? ";font-weight:700;fill:var(--ink)" : ""}">${esc(s.station_name)}</text>`).join("");
     const sep = `<line x1="${L}" x2="${W - R}" y1="${y1bot}" y2="${y1bot}" stroke="var(--muted)"/>`;
+    // 마우스 올림(2026-12-01): 막대 쪽 = 고장 상자, 선 쪽 = 점 위에 날씨 값만(종합은 5가지를 상자로)
+    const midY = y1bot + GAP / 2;
     const hits = st.map((s, i) => {
+      const x0 = (L + colW * i).toFixed(1), w = colW.toFixed(1), go = `data-an-st="${s.station_id}"`;
       const wrows = (key === "all" ? ms : [m]).filter(Boolean).map(mm => [mm.label, fmtW(mm, s.weather[mm.key])]);
-      const rows = [["고장", `${s.obs.toLocaleString()}건`], ["보통", `${s.exp}건`], ...wrows,
-        ["바다·하천", s.near_water ? "가까움" : "—"], ["관측소", s.aws]];
-      return `<rect class="hit" x="${(L + colW * i).toFixed(1)}" y="${T}" width="${colW.toFixed(1)}" height="${Htot - T - 4}" tabindex="0" data-an-st="${s.station_id}" aria-label="${esc(s.station_name)} 고장 ${s.obs}건" ${tipAttr(s.station_name, rows)}/>`;
+      const barTip = tipAttr(s.station_name, [["고장", `${s.obs.toLocaleString()}건`], ["보통", `${s.exp}건`], ...wrows, ["바다·하천", s.near_water ? "가까움" : "—"], ["관측소", s.aws]]);
+      const top = `<rect class="hit" x="${x0}" y="${T}" width="${w}" height="${(midY - T).toFixed(1)}" tabindex="0" ${go} aria-label="${esc(s.station_name)} 고장 ${s.obs}건" ${barTip}/>`;
+      const val = key !== "all" && valAt[i] ? `<text class="wxv" x="${cx(i)}" y="${(valAt[i][0] - 10).toFixed(1)}" text-anchor="middle" style="fill:var(--wx-${key})">${esc(valAt[i][1])}</text>` : "";
+      const lineTip = key === "all" ? tipAttr(s.station_name, ms.map(mm => [mm.label, fmtW(mm, s.weather[mm.key])])) : "";
+      const wlab = key === "all" ? "날씨" : m ? `${m.label} ${valAt[i] ? valAt[i][1] : "-"}` : "";
+      const bot = `<g class="hitg">${val}<rect class="hit" x="${x0}" y="${midY.toFixed(1)}" width="${w}" height="${(Htot - 4 - midY).toFixed(1)}" tabindex="0" ${go} aria-label="${esc(s.station_name)} ${esc(wlab)}" ${lineTip}/></g>`;
+      return top + bot;
     }).join("");
     const aria = `역별 고장 건수와 ${key === "all" ? "날씨 5가지" : m ? m.label : ""}`;
     return `<div class="lc locscroll"><svg viewBox="0 0 ${W} ${Htot}" role="img" aria-label="${esc(aria)}">${coast}${grid1}${bars}${sep}${lower}${xlab}${hits}</svg></div>`;
@@ -1793,7 +1922,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const heat = w ? (w.heatmap || []).map(r => `<tr><td><button type="button" class="linkbtn" style="padding:0" data-an-st="${r.station_id}">${esc(r.station_name)}</button></td>${r.months.map(c => heatCell(c.ratio)).join("")}</tr>`).join("") : "";
     const filled = meta.weather_filled_share > 0 ? " 날씨 자료가 2025년까지라 그 뒤 날은 가장 가까운 해의 같은 날 값으로 채웠습니다." : "";
     return `<section class="view" id="analysis">
-      <div><h2 style="margin:0">고장 경향</h2>
+      <div><h2 style="margin:0">날씨·고장</h2>
         <p class="small muted" style="margin:4px 0 0">+24% = 보통 역 대비 · ${vchip("잦음")} ${vchip("드묾")} 확실 · ${vchip("차이 모름")} 우연 가능 · ${dotDate(meta.from)} ~ ${dotDate(meta.to)} · 가상 기록</p></div>
       ${filters}
       ${locPanel(loc, wx, st)}
@@ -1998,7 +2127,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const rows = d.models.map(m => `<tr${m.status === "active" ? "" : ' class="muted"'}><td class="num">v${m.version}</td><td class="num small">${String(m.trained_at).replace("T", " ").slice(0, 16)}</td><td class="small">${TRIGGER[m.trigger] || esc(m.trigger)}</td><td class="num small">${isPre(m) ? "앱 기록 안 봄" : "~" + dotDate(m.data_end)}</td>
         <td class="num">${sc(m.metrics.challenger, "auc")}</td><td class="num">${sc(m.metrics.champion, "auc")}${isPre(m) && m.metrics.champion ? ' <span class="muted" title="그때 모델은 검증 기간을 학습에 써서 점수가 높게 나옴">(참고)</span>' : ""}</td><td><span class="pill ${MODEL_STATUS[m.status][1]}">${MODEL_STATUS[m.status][0]}</span></td><td class="small">${esc(m.reason)}</td></tr>`).join("");
     return `<section class="view">
-      <div><h2 style="margin:0">설정</h2><p class="small muted" style="margin:4px 0 0">상태를 나누는 기준과 날씨 학습을 담당자가 정합니다. 바꾸면 모든 화면에 바로 반영됩니다.</p></div>
+      <div><h2 style="margin:0">AI 관리</h2><p class="small muted" style="margin:4px 0 0">상태를 나누는 기준과 날씨 학습을 담당자가 정합니다. 바꾸면 모든 화면에 바로 반영됩니다.</p></div>
       ${ss ? statusRulesPanel(ss) : ""}
       ${ws ? weatherSensPanel(ws) : ""}
       <details class="more" ${view.ast || view.vfsc || rt.running ? "open" : ""}><summary><b>AI 모델</b> <span class="small muted">개발자용 — 머신러닝 위험도 순위, 성능, 학습 이력</span></summary>
@@ -2028,6 +2157,61 @@ details.more[open] > summary { margin-bottom: 10px; }
     return [c.new && `새 기록 ${n0(c.new)}건`, c.changed && `고친 기록 ${n0(c.changed)}건`, del && `지운 기록 ${n0(del)}건`].filter(Boolean).join(" · ") || "바뀐 기록 없음";
   }
   function fmtTime(s) { return s ? dotDate(s.slice(0, 10)) + " " + s.slice(11, 16) : ""; }
+  // ---------- 기록 입력(2026-12-01): 저장하면 DB에 넣고, 연동 엑셀에도 같은 양식으로 한 줄 쓴다(psd/excel_write.py) ----------
+  function entryPanel(stations, lk, ob) {
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const opt = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`;
+    const linked = lk && lk.path;
+    const wait = ob && ob.waiting ? `<p class="small" style="margin:0;color:var(--amber)">엑셀에 아직 못 쓴 기록 ${ob.waiting}건 — ${esc(ob.error || "Excel이 닫히면 씁니다")}</p>` : "";
+    return `<form class="panel form" id="entryform" novalidate>
+      <div class="headrow"><h2>기록 입력</h2><span class="small muted">${linked ? "저장하면 연동 엑셀에도 같이 씁니다" : "연동 파일이 없어 프로그램에만 저장됩니다"}</span></div>
+      ${wait}
+      <div class="egrid">
+        <label>발생일<input type="date" id="en-day" value="${today}" max="${today}" required></label>
+        <label>역<select id="en-st" required><option value="">고르기</option>${stations.map(s => opt(s.id, s.name)).join("")}</select></label>
+        <label>부품<select id="en-unit" required><option value="">고르기</option>${PART_TYPES.map(p => opt(p.code, p.name)).join("")}</select></label>
+        <label class="en-door">선로<select id="en-side">${Object.entries(SIDE_LABEL).map(([k, l]) => opt(k, l)).join("")}</select></label>
+        <label class="en-door">출입문<span class="eline"><select id="en-car" aria-label="호차">${[1, 2, 3, 4].map(i => opt(i, i)).join("")}</select>-<select id="en-pos" aria-label="문">${[1, 2, 3, 4].map(i => opt(i, i)).join("")}</select></span></label>
+        <label>장애인지<select id="en-reason">${Object.entries(REASONS).map(([k, l]) => opt(k, l)).join("")}</select></label>
+        <label>조치사항<select id="en-action" required><option value="">고르기</option>${Object.entries(ACTIONS).map(([k, l]) => opt(k, l)).join("")}</select></label>
+        <label>장애내용<select id="en-symptom"><option value="">-</option></select></label>
+        <label>고장원인<input type="text" id="en-cause" maxlength="500"></label>
+        <label>조치 내용<input type="text" id="en-detail" maxlength="500"></label>
+        <label>조치자<input type="text" id="en-worker" maxlength="50"></label>
+      </div>
+      <p class="err" id="en-err" hidden></p>
+      <div class="filters"><button class="btn" type="submit">저장</button><span class="small" id="en-msg"></span></div>
+    </form>`;
+  }
+  function setupEntry(form) {
+    const $ = id => form.querySelector("#" + id);
+    const unitSel = $("en-unit"), err = $("en-err"), msg = $("en-msg");
+    const sync = () => {
+      const p = PART[unitSel.value];
+      form.querySelectorAll(".en-door").forEach(el => { el.hidden = !(p && p.unit === "door"); });
+      $("en-symptom").innerHTML = `<option value="">-</option>` + ((p && p.symptoms) || []).map(s => `<option>${esc(s)}</option>`).join("");
+    };
+    unitSel.addEventListener("change", sync);
+    sync();
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      err.hidden = true; msg.textContent = "";
+      const p = PART[unitSel.value];
+      if (!$("en-day").value || !$("en-st").value || !p || !$("en-action").value) { err.textContent = "발생일·역·부품·조치사항을 고르세요."; err.hidden = false; return; }
+      const body = { day: $("en-day").value, station_id: Number($("en-st").value), unit_code: p.code, reason: $("en-reason").value, action: $("en-action").value,
+        symptom: $("en-symptom").value || null, cause: $("en-cause").value, action_detail: $("en-detail").value, worker: $("en-worker").value, entered_by: whoName() || null };
+      if (p.unit === "door") { body.side = $("en-side").value; body.door_no = `${$("en-car").value}-${$("en-pos").value}`; }
+      const btn = form.querySelector("button[type=submit]");
+      btn.disabled = true; btn.textContent = "저장하는 중...";
+      try {
+        const r = await apiJson("/api/replacement-records/entry", "POST", body);
+        const x = r.excel;
+        toast(!x.linked ? "저장했습니다" : x.written ? `저장했습니다 · 엑셀 ${x.row_no}행에 썼습니다` : x.error ? "저장했습니다 · 엑셀에 못 씀" : "저장했습니다 · Excel이 닫히면 씁니다");
+        go({ ...view, rpage: 1, keep: true });
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      btn.disabled = false; btn.textContent = "저장";
+    });
+  }
   async function vRecords() {
     const page = view.rpage || 1;
     const qs = new URLSearchParams({ limit: REC_PER_PAGE, offset: (page - 1) * REC_PER_PAGE, order: "replaced" });
@@ -2037,8 +2221,8 @@ details.more[open] > summary { margin-bottom: 10px; }
     if (view.rto) qs.set("date_to", view.rto);
     if (view.rreason) qs.set("reason", view.rreason);
     if (view.raction) qs.set("action", view.raction);
-    const [data, rec, hist, lk] = await Promise.all([api("/api/stations"), api("/api/replacement-records?" + qs), api("/api/upload-batches?limit=10"),
-      api("/api/link").catch(() => null)]);
+    const [data, rec, hist, lk, ob] = await Promise.all([api("/api/stations"), api("/api/replacement-records?" + qs), api("/api/upload-batches?limit=10"),
+      api("/api/link").catch(() => null), api("/api/replacement-records/outbox").catch(() => null)]);
     if (lk) { LINK = lk; showLinkBar(lk); }
     const opened = data.stations.filter(s => s.in_service);
     // 연동 파일: 정해 두었으면 맨 위에 상태를, 아직이면(처음 한 번 하는 설정) 엑셀 올리기 아래에 접어 둔다(2026-11-30)
@@ -2046,7 +2230,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     const filtered = !!(view.rst || view.rpart || view.rfrom || view.rto || view.rreason || view.raction);
     const pages = Math.max(1, Math.ceil(rec.total / REC_PER_PAGE));
     const histRows = hist.batches.map(b => `<tr${b.undone_at ? ` class="muted"` : ""}>
-        <td class="num">${fmtTime(b.uploaded_at)}</td><td>${esc(b.uploaded_by || "-")}</td><td>${esc(b.file_name)}${b.source === "link" ? ` <span class="pill s-info">연동 파일 감지</span>` : ""}</td>
+        <td class="num">${fmtTime(b.uploaded_at)}</td><td>${esc(b.uploaded_by || "-")}</td><td>${esc(b.file_name)}${b.source === "link" ? ` <span class="pill s-info">연동 파일 감지</span>` : b.source === "entry" ? ` <span class="pill s-info">프로그램 입력</span>` : ""}</td>
         <td class="num small">${b.station_count}개 역 · ${dotDate(b.scope_from)}~${dotDate(b.scope_to)}</td>
         <td class="num">${n0(b.inserted)}</td><td class="num">${n0(b.updated)}</td><td class="num">${n0(b.deleted)}</td>
         <td>${b.undone_at ? `<span class="pill s-check">되돌림</span>` : b.can_undo ? `<button class="btn ghost" data-undo="${b.id}" type="button" style="padding:4px 10px">되돌리기</button>` : ""}</td></tr>`).join("");
@@ -2056,10 +2240,12 @@ details.more[open] > summary { margin-bottom: 10px; }
         <button class="btn ghost" ${page < pages ? goAttr({ ...view, rpage: page + 1, keep: true }) : "disabled"}>다음 ›</button></div>` : "";
     return `<section class="view">
       ${lastResult ? resultPanel(lastResult) : ""}
-      ${lk && lk.path ? linkBox : ""}
-      <form class="panel form" id="xlsxform" novalidate>
+      ${linkBox}
+      ${entryPanel(opened, lk, ob)}
+      ${lk && lk.path ? "" : `<details class="more panel" ${lastResult || !lk ? "open" : ""}><summary><b>연동 없이 파일 한 번 올리기</b></summary>`}
+      <form class="panel form" id="xlsxform" novalidate ${lk && lk.path ? "hidden" : ""}>
         <div class="headrow"><h2>정비기록 엑셀 올리기</h2><a class="linkbtn" href="/api/replacement-records/template" download>빈 양식 내려받기 ›</a></div>
-        <p class="small muted">현장 엑셀에 계속 적고, 한 달에 한 번 누적 파일을 통째로 올리세요. 먼저 비교해 보여 주고 "반영하기"를 눌러야 저장합니다.${lk && lk.path ? "" : ` 매번 올리기 번거로우면 아래 "연동 파일"을 한 번 정해 두세요 — 파일이 바뀔 때마다 알려 줍니다.`}</p>
+        <p class="small muted">누적 파일을 통째로 올리면 비교해 보여 주고, "반영하기"를 눌러야 저장합니다.</p>
         <label class="drop" id="xf-drop"><input type="file" id="xf-file" accept=".xlsx" class="vh"><b id="xf-name">엑셀 파일을 여기에 끌어다 놓거나, 눌러서 고르세요</b><span class="small muted">.xlsx · 코레일 장애 이력 양식 그대로</span></label>
         <details class="more"><summary>작성 규칙</summary><ul class="small muted" style="margin:0;padding-left:20px">
           <li><b>현장에서 쓰는 코레일 "장애 이력 관리 현황" 양식 파일을 그대로 올리면 됩니다.</b> "고장현황 전체" 시트에서 머리글 줄(양식은 12행)을 찾아 그 아래를 읽고, 수식만 깔린 빈 줄과 동해선이 아닌 줄은 건너뜁니다.</li>
@@ -2077,8 +2263,8 @@ details.more[open] > summary { margin-bottom: 10px; }
         <p class="err" id="xf-err" hidden></p>
         <button class="btn" type="submit">비교하기</button>
       </form>
+      ${lk && lk.path ? "" : "</details>"}
       <div id="cmp"></div>
-      ${lk && !lk.path ? linkBox : ""}
       <div class="panel">
         <div class="headrow"><h3>업로드 이력</h3><span class="small muted">되돌리기는 가장 최근 업로드부터 차례로 됩니다</span></div>
         ${hist.batches.length ? `<div class="scroll"><table><tr><th>올린 때</th><th>올린 사람</th><th>파일</th><th>비교 범위</th><th>새 기록</th><th>고침</th><th>지움</th><th></th></tr>${histRows}</table></div>` : `<p class="small muted">아직 올린 파일이 없습니다.</p>`}
@@ -2266,17 +2452,18 @@ details.more[open] > summary { margin-bottom: 10px; }
     return st.events.length ? `<details class="more"><summary class="small">감지 기록 (최근 ${st.events.length}건)</summary><div class="scroll"><table><tr><th>때</th><th>무엇</th><th>내용</th></tr>${st.events.map(e => `<tr><td class="num">${fmtTime(e.at)}</td><td>${esc(e.label)}</td><td class="small" style="word-break:break-all">${esc(e.message)}</td></tr>`).join("")}</table></div></details>` : "";
   }
   function linkPanel(st) {
-    const body = `${st.path ? `<div id="lkstat">${linkStatusHtml(st)}</div>` : `<p class="small muted">현장에서 쓰는 장애 이력 엑셀 파일 하나를 정해 두면, 파일이 바뀔 때마다 비교해서 화면 위에 알립니다. 비교 결과를 보고 "반영하기"를 눌러야 저장됩니다. 파일이 있는 곳(공유 폴더 가능)을 적으세요 — 모르면 전산 담당자에게 물어보세요.</p>`}
+    const body = `${st.path ? `<div id="lkstat">${linkStatusHtml(st)}</div>` : `<p class="small muted" style="margin:0">현장 장애 이력 엑셀을 한 번 고르면, 이후엔 그 파일이 바뀔 때마다 알려 줍니다.</p>`}
       <form class="filters" id="lk-form" ${st.path ? "hidden" : ""} novalidate>
+        <button class="btn" type="button" id="lk-browse" title="이 PC에서 파일 고르기 창을 엽니다">파일 고르기</button>
         <input type="text" id="lk-path" maxlength="400" placeholder="예: \\\\서버\\공유폴더\\장애이력.xlsx 또는 D:\\정비\\장애이력.xlsx" style="flex:1;min-width:260px" aria-label="연동할 엑셀 파일 경로" autocomplete="off">
-        <button class="btn" type="submit">비교해 보기</button>${st.path ? `<button class="linkbtn" type="button" id="lk-form-cancel">취소</button>` : ""}</form>
+        <button class="btn ghost" type="submit">비교해 보기</button>${st.path ? `<button class="linkbtn" type="button" id="lk-form-cancel">취소</button>` : ""}</form>
       <p class="err" id="lk-err" hidden></p>
       ${st.roots.length ? `<p class="small muted" style="margin:0">연동할 수 있는 폴더: ${st.roots.map(esc).join(", ")}</p>` : ""}
       <div id="lkev">${linkEventsHtml(st)}</div>`;
     return st.path
       ? `<div class="panel form" id="lkpanel" data-on="1">
       <div class="headrow"><h2>연동 파일</h2><span class="small muted">${Math.round(st.watch.interval)}초마다 파일을 봅니다 · 반영은 사람이 확인한 뒤에만</span></div>${body}</div>`
-      : `<div class="panel form" id="lkpanel" data-on="0"><details class="more"><summary><b>연동 파일 정하기</b> <span class="small muted">처음 한 번 · 파일이 바뀌면 자동으로 알림</span></summary>${body}</details></div>`;
+      : `<div class="panel form" id="lkpanel" data-on="0"><div class="headrow"><h2>정비기록 엑셀 연동</h2><span class="small muted">처음 한 번만</span></div>${body}</div>`;
   }
   function linkErrorPanel(r, head, extra) {
     const e = r.error;
@@ -2301,6 +2488,16 @@ details.more[open] > summary { margin-bottom: 10px; }
       btn.disabled = true; btn.textContent = "비교하는 중...";
       try { await previewLink(path); } catch (ex) { err.textContent = ex.message; err.hidden = false; }
       btn.disabled = false; btn.textContent = "비교해 보기";
+    });
+    const browse = box.querySelector("#lk-browse");
+    if (browse) browse.addEventListener("click", async () => {
+      err.hidden = true;
+      browse.disabled = true; browse.textContent = "창에서 고르는 중...";
+      try {
+        const r = await apiJson("/api/link/browse", "POST");
+        if (r.path) { box.querySelector("#lk-path").value = r.path; form.requestSubmit(); }
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      browse.disabled = false; browse.textContent = "파일 고르기";
     });
     const cancel = box.querySelector("#lk-form-cancel");
     if (cancel) cancel.addEventListener("click", () => {
@@ -2333,6 +2530,7 @@ details.more[open] > summary { margin-bottom: 10px; }
         app.querySelector("#lkcmp").innerHTML = ""; linkShown = null;
         updateLink(st, true);
         toast("연동을 끊었습니다");
+        if (view.name === "records") go({ ...view, keep: true });  // 올리기 칸을 다시 보인다
       } catch (ex) { toast(ex.message); }
     });
   }
@@ -2450,6 +2648,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       box.innerHTML = "";
       toast(cur ? "연동 파일을 바꿨습니다" : "연동 파일을 정했습니다");
       updateLink(await api("/api/link"), true);
+      if (!cur && view.name === "records") go({ ...view, keep: true });  // 연동되면 올리기 칸을 숨긴다
     };
     if (r.error) {
       box.innerHTML = linkErrorPanel(r, head, `<button class="btn ghost" id="lke-set" type="button">그래도 ${label}</button>`);
@@ -2952,7 +3151,7 @@ details.more[open] > summary { margin-bottom: 10px; }
           <div class="headrow"><h3>${weather_basis ? `날씨로 계산한 수명 ${yr(cycle.base_years)}` : "날씨 영향"}</h3>${jpill(cycle.judgment)}</div>
           <p class="small">${weather_basis
             ? `이 부품은 습도·기온·일교차에 따라 빨리 닳는 원인이 있어, 이 역 가까운 기상 관측소(${esc(weather_basis.observatory)})의 실제 날씨로 제조사 권장 10년을 줄이거나 늘렸습니다. ${JUDGE[cycle.judgment][2]}`
-            : cycle.judgment === "공식없음" ? "날씨 계산 공식이 없는 부품이라, 습기·더위·추위·바람이 수명에 주는 영향을 고장 기록으로 배웁니다. 부품별로 얼마나 배웠는지는 설정 › \"날씨가 수명에 주는 영향\"에서 봅니다."
+            : cycle.judgment === "공식없음" ? "날씨 계산 공식이 없는 부품이라, 습기·더위·추위·바람이 수명에 주는 영향을 고장 기록으로 배웁니다. 부품별로 얼마나 배웠는지는 AI 관리 › \"날씨가 수명에 주는 영향\"에서 봅니다."
             : JUDGE.날씨무관[2]}</p>
           ${weather_basis ? `<details class="more"><summary>계산 자세히(공식·날씨·원인별 비중·출처)</summary>${range}${basis}</details>` : basis}
         </section>
@@ -2966,10 +3165,17 @@ details.more[open] > summary { margin-bottom: 10px; }
   // 색 = 업체(업체 1 파랑, 업체 2 주황 — dataviz 색약 검사 통과), 옅은 색 + 테두리 = 예상. 막대에 마우스를 올리거나 누르면 업체·부품별 가로 막대
   let USAGE = null;  // /api/usage-chart 응답(보기를 바꿀 때 다시 그리는 데 쓴다)
   const VCLS = v => v === "업체 1" ? "v1" : v === "업체 2" ? "v2" : "v0";
+  // 연도 인덱스(2026-12-01): 첫 기록 해부터 예상 해까지 빠짐없이 — 엑셀에 새 해 기록이 들어오면 저절로 늘어난다
+  const YEAR_SPAN = 6;  // 연도별 그래프·표는 고른 해까지 최근 이만큼(해가 쌓여도 길어지지 않게)
+  function usageYears(u) {
+    const y0 = Math.min(...u.actual.map(r => r[0]), u.forecast_year);
+    return Array.from({ length: u.forecast_year - y0 + 1 }, (_, i) => y0 + i);
+  }
   function usageBars(u, mode, year) {
     const vend = Object.fromEntries(u.stations.map(s => [s.id, s.vendor]));
     const pname = Object.fromEntries(u.parts.map(p => [p.code, p.name]));
     const sname = Object.fromEntries(u.stations.map(s => [s.id, s.name]));
+    const prank = Object.fromEntries(u.parts.map((p, i) => [p.code, i])), srank = Object.fromEntries(u.stations.map((s, i) => [s.id, i]));
     const endY = +u.data_end.slice(0, 4), endM = +u.data_end.slice(5, 7);
     const mk = label => ({ label, by: {} });  // by[업체][부품] = {a: 기록, e: 예상, st: {역 id: {a, e}}}
     const add = (bar, v, code, a, e, sid) => {
@@ -2990,14 +3196,18 @@ details.more[open] > summary { margin-bottom: 10px; }
     };
     let bars = [];
     if (mode === "year") {
-      const ys = u.actual.map(r => r[0]);
-      const y0 = Math.min(...ys, u.forecast_year), y1 = u.forecast_year;
+      // 고른 해(없으면 예상 해)까지 최근 YEAR_SPAN년
+      const all = usageYears(u), fy = u.forecast_year;
+      const y1 = all.includes(year) ? year : fy, y0 = Math.max(all[0], y1 - YEAR_SPAN + 1);
       for (let y = y0; y <= y1; y++) bars.push(mk(`${y}년`));
-      u.actual.forEach(([y, , sid, code, n]) => { if (y <= y1) add(bars[y - y0], vend[sid] || "", code, n, 0, sid); });
-      if (u.this_year >= y0 && u.this_year < y1) Object.entries(u.forecast.rest).forEach(([v, m]) => Object.entries(m).forEach(([code, e]) => spread(bars[u.this_year - y0], v, code, e)));
-      u.forecast.by_station.forEach(([sid, code, e]) => add(bars[y1 - y0], vend[sid] || "", code, 0, e, sid));
-      bars[y1 - y0].shown = u.totals.next;  // 막대 위 숫자는 위 카드와 같은 값
-      if (u.totals.this_year != null && u.this_year >= y0 && u.this_year < y1) bars[u.this_year - y0].shown = u.totals.this_year;
+      u.actual.forEach(([y, , sid, code, n]) => { if (y >= y0 && y <= y1) add(bars[y - y0], vend[sid] || "", code, n, 0, sid); });
+      const thisIn = u.this_year >= y0 && u.this_year <= y1 && u.this_year < fy;
+      if (thisIn) Object.entries(u.forecast.rest).forEach(([v, m]) => Object.entries(m).forEach(([code, e]) => spread(bars[u.this_year - y0], v, code, e)));
+      if (fy <= y1) {
+        u.forecast.by_station.forEach(([sid, code, e]) => add(bars[fy - y0], vend[sid] || "", code, 0, e, sid));
+        bars[fy - y0].shown = u.totals.next;  // 막대 위 숫자는 위 카드와 같은 값
+      }
+      if (u.totals.this_year != null && thisIn) bars[u.this_year - y0].shown = u.totals.this_year;
     } else if (mode === "month") {
       for (let m = 1; m <= 12; m++) bars.push(mk(`${m}월`));
       u.actual.filter(r => r[0] === year).forEach(([, m, sid, code, n]) => add(bars[m - 1], vend[sid] || "", code, n, 0, sid));
@@ -3016,8 +3226,9 @@ details.more[open] > summary { margin-bottom: 10px; }
       b.est = b.seg.some(x => x.e > 0.05);
       b.parts = Object.fromEntries(Object.entries(b.by).map(([v, m]) => [v, Object.entries(m)
         .map(([code, d]) => ({ code, name: pname[code] || code, a: d.a, e: d.e, n: d.a + d.e,
-          st: Object.entries(d.st).map(([sid, x]) => ({ name: sname[sid] || sid, a: x.a, e: x.e, n: x.a + x.e })).filter(x => x.n >= 0.05).sort((x, y) => y.n - x.n) }))
-        .filter(x => x.n >= 0.5).sort((x, y) => y.n - x.n)]));
+          st: Object.entries(d.st).map(([sid, x]) => ({ sid, name: sname[sid] || sid, a: x.a, e: x.e, n: x.a + x.e })).filter(x => x.n >= 0.05).sort((x, y) => (srank[x.sid] ?? 999) - (srank[y.sid] ?? 999)) }))
+        .filter(x => x.n >= 0.5).sort((x, y) => (prank[x.code] ?? 999) - (prank[y.code] ?? 999))]));
+      b.prank = prank; b.pname = pname;
     });
     const note = mode === "month" && year === endY && endM < 12
       ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${endM + 1}~12월은 비어 있습니다(연도별의 ${year}년 막대엔 남은 기간 예상이 옅은 색으로 들어 있습니다).`
@@ -3032,6 +3243,7 @@ details.more[open] > summary { margin-bottom: 10px; }
   function usageSvg(bars, mode) {
     const W = 760, H = 270, L = 40, R = 8, T = 18, B = mode === "station" ? 64 : 26;
     const ph = H - T - B, n = bars.length, bw = (W - L - R) / n, w = Math.min(bw * 0.62, 44);
+    const fs = Math.max(9, Math.min(12, w * 0.32)).toFixed(1);  // 막대 위 숫자 크기는 막대 폭에 맞춘다
     const top = niceMax(Math.max(...bars.map(b => b.total), 1));
     const y = v => T + ph - v / top * ph;
     // niceMax는 5로 나누어떨어진다 — 눈금이 10·20…처럼 떨어지게 5칸으로
@@ -3051,16 +3263,19 @@ details.more[open] > summary { margin-bottom: 10px; }
       const lab = mode === "station"
         ? `<text class="ax" transform="translate(${x + w / 2 + 4},${H - B + 10}) rotate(-50)" text-anchor="end">${esc(b.label)}</text>`
         : `<text class="ax" x="${x + w / 2}" y="${H - B + 16}" text-anchor="middle">${esc(b.label)}</text>`;
-      const val = b.total >= 0.5 ? `<text class="uval" x="${x + w / 2}" y="${y(b.total) - 5}" text-anchor="middle">${b.est ? "약 " : ""}${Math.round(b.total)}</text>` : "";
+      const val = b.total >= 0.5 ? `<text class="uval${b.est ? " est" : ""}" x="${x + w / 2}" y="${y(b.total) - 5}" text-anchor="middle" style="font-size:${fs}px">${Math.round(b.total)}</text>` : "";
       return `<g class="ucol" data-i="${i}" tabindex="0" role="button" aria-label="${esc(b.label)} 부품 ${Math.round(b.total)}개${b.est ? "(예상 포함)" : ""} — 부품별 보기"><rect class="uhit" x="${L + i * bw}" y="${T}" width="${bw}" height="${ph}"/>${segs.join("")}${val}${lab}</g>`;
     }).join("");
     return `<svg class="usvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="부품 사용 막대 그래프">${grid}<line class="ubase" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/>${cols}</svg>`;
   }
   // 막대 하나의 부품별: 업체마다 가로 막대(y = 부품 이름, x = 쓴 개수). 역은 그 역 업체 하나
   function usagePop(b, mode, vendors) {
-    const groups = mode === "station" ? [[b.vendor || "", b.parts[b.vendor || ""] || []]] : vendors.map(v => [v, b.parts[v] || []]);
+    const raw = mode === "station" ? [[b.vendor || "", b.parts[b.vendor || ""] || []]] : vendors.map(v => [v, b.parts[v] || []]);
+    // 막대마다·업체마다 같은 목록(모든 부품, 부품 목록 순서) — 안 쓴 부품은 "–"
+    const codes = Object.keys(b.prank).sort((x, y) => b.prank[x] - b.prank[y]);
+    const groups = raw.map(([v, ps]) => [v, codes.map(c => ps.find(x => x.code === c) || { code: c, name: b.pname[c] || c, a: 0, e: 0, n: 0, st: [] })]);
     const mx = Math.max(1, ...groups.flatMap(([, ps]) => ps.map(x => x.n)));
-    const num = x => x.e >= 0.5 ? `약 ${Math.round(x.n)}` : x.n < 0.5 ? "1 미만" : Math.round(x.n);
+    const num = x => x.n === 0 ? "–" : x.e >= 0.5 ? `약 ${Math.round(x.n)}` : x.n < 0.5 ? "1 미만" : Math.round(x.n);
     const bar = (x, v, top) => `<span class="htrk"><i class="${VCLS(v)}" style="width:${(x.a / top * 100).toFixed(1)}%"></i><i class="est ${VCLS(v)}" style="width:${(x.e / top * 100).toFixed(1)}%"></i></span>`;
     // 연도별·달별: 부품 줄을 누르면 그 부품을 어느 역에서 썼는지(역별 가로 막대, 2026-11-30)
     const hb = (x, v) => mode === "station" || !x.st || !x.st.length
@@ -3121,14 +3336,19 @@ details.more[open] > summary { margin-bottom: 10px; }
     const Y = r.year;
     const modes = [["year", "연도별"], ["month", "달별"], ["station", "역별"]];
     const mode = modes.some(m => m[0] === view.bmode) ? view.bmode : "year";
-    const years = [...new Set([...u.actual.map(x => x[0]).filter(y => y < u.forecast_year), u.forecast_year])].sort();
+    const years = usageYears(u);
     const year = years.includes(view.byear) ? view.byear : u.forecast_year;
     const { bars, note } = usageBars(u, mode, year);
     const modeSeg = `<div class="seg" role="group" aria-label="보기">${modes.map(([k, l]) => `<button type="button" class="segbtn" aria-pressed="${k === mode}" ${goAttr({ ...view, bmode: k, keep: true })}>${l}</button>`).join("")}</div>`;
     // 달별·역별: 기록이 시작된 해부터 내년(예상)까지 연도를 한 줄 인덱스로(2026-11-30 — 고르기 상자는 다른 해가 있는지 안 보였다)
-    const yearSel = mode === "year" ? "" : `<div class="seg yidx" role="group" aria-label="연도">${years.map(y => `<button type="button" class="segbtn" aria-pressed="${y === year}" ${goAttr({ ...view, byear: y, keep: true })}>${y}${y === u.forecast_year ? '<span class="small"> 예상</span>' : y === u.this_year ? '<span class="small"> ~' + u.data_end.slice(5).replace("-", "/") + "</span>" : ""}</button>`).join("")}</div>`;
-    const legend = `<div class="ulegend small"><span><i class="sw v1"></i>업체 1</span><span><i class="sw v2"></i>업체 2</span><span><i class="sw v1 est"></i><i class="sw v2 est"></i>옅은 색 = 예상(모델)</span></div>`;
-    const title = mode === "year" ? "연도별 부품 사용" : mode === "month" ? `${year}년 달별 부품 사용` : `${year}년 역별 부품 사용`;
+    // 2026-12-01 사용자: 연도를 누르면 목록이 나오는 상자로(해가 쌓여도 한 칸)
+    const ytag = y => y === u.forecast_year ? '<span class="small muted"> 예상</span>' : y === u.this_year ? '<span class="small muted"> ~' + u.data_end.slice(5).replace("-", "/") + "</span>" : "";
+    const yearSel = `<div class="ypick"><span class="small muted">${mode === "year" ? "이 해까지 최근 " + YEAR_SPAN + "년" : "연도"}</span>
+        <button type="button" class="ypick-btn" aria-haspopup="listbox" aria-expanded="false"><b>${year}</b>${ytag(year)} <span aria-hidden="true">▾</span></button>
+        <div class="ypick-list" role="listbox" hidden>${years.slice().reverse().map(y => `<button type="button" role="option" aria-selected="${y === year}" ${goAttr({ ...view, byear: y, keep: true })}>${y}${ytag(y)}</button>`).join("")}</div></div>`;
+    const legend = `<div class="ulegend small"><span><i class="sw v1"></i>업체 1</span><span><i class="sw v2"></i>업체 2</span><span><i class="sw v1 est"></i><i class="sw v2 est"></i>옅은 색·기울임 숫자 = 예상(모델)</span></div>`;
+    const yFrom = Math.max(years[0], year - YEAR_SPAN + 1);
+    const title = mode === "year" ? `연도별 부품 사용 ${yFrom}~${year}` : mode === "month" ? `${year}년 달별 부품 사용` : `${year}년 역별 부품 사용`;
     const sub = mode === "station" ? "가로 = 역, 세로 = 그 역에서 쓴 부품 수 · 막대 색 = 그 역 업체" : mode === "month" ? "가로 = 달, 세로 = 쓴 부품 수 · 업체별로 쌓음" : "가로 = 연도, 세로 = 쓴 부품 총수 · 업체별로 쌓음";
     const tscopes = ["전체", ...u.vendors];
     const tscope = tscopes.includes(view.tscope) ? view.tscope : "전체";
@@ -3138,7 +3358,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     // 줄 바꾸기와 업체 거르기를 세로선으로 나눈다(2026-11-30 — 다섯 버튼이 한 줄로 붙어 무엇끼리 한 묶음인지 안 보였다. 이름표는 빼 달라고 함)
     const tSeg = (key, opts, cur, label) => `<div class="tgroup"><div class="seg" role="group" aria-label="${label}">${opts.map(([k, l]) => `<button type="button" class="segbtn" aria-pressed="${k === cur}" ${goAttr({ ...view, [key]: k, keep: true })}>${esc(l)}</button>`).join("")}</div></div>`;
     return `<section class="view" id="budget">
-      <div><h2 style="margin:0">내년 준비</h2><p class="small muted" style="margin:4px 0 0">부품을 몇 개 쓰는지 — 지난 기록과 ${Y}년 예상 · 연간 예산·자재 계획용 · 지금은 <b>더미 데이터</b> 결과</p></div>
+      <div><h2 style="margin:0">내년 부품 수량</h2><p class="small muted" style="margin:4px 0 0">부품을 몇 개 쓰는지 — 지난 기록과 ${Y}년 예상 · 연간 예산·자재 계획용 · 지금은 <b>더미 데이터</b> 결과</p></div>
       <div class="panel" id="usage">
         <div class="headrow"><div><h3 style="margin:0">${title}</h3><span class="small muted">${sub} · 막대에 마우스를 올리거나 누르면 부품별</span></div>
           <div class="filters">${modeSeg}</div></div>
@@ -3157,7 +3377,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       <details class="more"><summary class="small">어떻게 셌나</summary><ul class="small muted" style="margin:6px 0 0;padding-left:20px">
         <li>부품 사용 = 조치가 <b>교체</b>(주요 부품) 또는 <b>단순교체</b>(부속 부품)인 건수. 수리·조정·리셋은 부품을 사지 않는 것으로 봅니다.</li>
         <li>지난 해는 정비 기록 그대로입니다. 올해 남은 기간과 ${Y}년은 모델 예상(옅은 색)입니다: 부품 하나하나를 지금 나이에서 출발시켜, 기록으로 배운 수명(역 × 부품, 날씨 반영)으로 500번 굴려 본 평균입니다. 고장 나면 그 부품의 지난 조치 비율대로 교체·수리를 고르고, 수리면 나이가 그대로라 다시 빨리 고장 납니다.</li>
-        <li>${Y}년 달별은 한 해 합계를 고장 경향에서 잰 달별 차이로 나눴습니다${r.seasonal ? "" : "(지금은 잴 수 없어 고르게 나눔)"}. 사전조치 교체는 지난 1년 비율로 더합니다.</li>
+        <li>${Y}년 달별은 한 해 합계를 날씨·고장 탭에서 잰 달별 차이로 나눴습니다${r.seasonal ? "" : "(지금은 잴 수 없어 고르게 나눔)"}. 사전조치 교체는 지난 1년 비율로 더합니다.</li>
         <li>사전조치가 나이를 되돌리는 효과는 넣지 않아 조금 많게 나올 수 있습니다. 더미 기록이면 시뮬레이터 가정이 맞을 때의 값입니다.</li>
       </ul></details>
     </section>`;
@@ -3178,7 +3398,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     });
     const mode = ["year", "month", "station"].includes(view.bmode) ? view.bmode : "year";
-    const ys = [...new Set([...u.actual.map(x => x[0]).filter(y => y < u.forecast_year), u.forecast_year])];
+    const ys = usageYears(u);
     const year = ys.includes(view.byear) ? view.byear : u.forecast_year;
     const { bars } = usageBars(u, mode, year);
     const pop = box.querySelector("#upop"), chart = box.querySelector(".uchart");
@@ -3192,11 +3412,12 @@ details.more[open] > summary { margin-bottom: 10px; }
       // 상자가 마우스 아래 막대를 덮으면 막대에서 벗어난 것으로 쳐져 또 깜빡인다 — 막대 옆 넓은 쪽에, 모자라면 업체를 위아래로 쌓아 좁게
       const cr = chart.getBoundingClientRect(), gr = g.getBoundingClientRect();
       const right = cr.right - gr.right - 8, left = gr.left - cr.left - 8, room = Math.max(right, left);
-      const two = mode !== "station" && room >= 560;
+      const two = mode !== "station";
       pop.classList.toggle("two", two);
       pop.style.width = two ? "" : Math.max(Math.min(room, 300), 200) + "px";
       const pw = pop.offsetWidth;
-      pop.style.left = (right >= left ? gr.right - cr.left + 8 : gr.left - cr.left - 8 - pw) + "px";
+      const want = right >= pw || right >= left ? gr.right - cr.left + 8 : gr.left - cr.left - 8 - pw;
+      pop.style.left = Math.max(0, Math.min(want, cr.width - pw)) + "px";
       pop.style.top = "0px";
       chart.querySelectorAll(".ucol").forEach(x => x.classList.toggle("on", x === g));
       pop.classList.toggle("pinned", pinned === g);
@@ -3219,7 +3440,25 @@ details.more[open] > summary { margin-bottom: 10px; }
     pop.addEventListener("click", e => e.stopPropagation());
     pop.addEventListener("mouseleave", hide);
     if (usageOutside) document.removeEventListener("click", usageOutside);
-    usageOutside = () => { if (pinned) { pinned = null; pop.classList.remove("pinned"); hide(); } };
+    const yp = app.querySelector(".ypick"), ybtn = yp && yp.querySelector(".ypick-btn"), ylist = yp && yp.querySelector(".ypick-list");
+    const yclose = () => { if (ylist && !ylist.hidden) { ylist.hidden = true; ybtn.setAttribute("aria-expanded", "false"); } };
+    if (ybtn) {
+      ybtn.addEventListener("click", e => {
+        e.stopPropagation();
+        const open = ylist.hidden;
+        ylist.hidden = !open; ybtn.setAttribute("aria-expanded", String(open));
+        if (open) (ylist.querySelector('[aria-selected="true"]') || ylist.firstElementChild).focus();
+      });
+      yp.addEventListener("keydown", e => {
+        if (e.key === "Escape") { yclose(); ybtn.focus(); }
+        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !ylist.hidden) {
+          e.preventDefault();
+          const items = [...ylist.children], i = items.indexOf(document.activeElement);
+          (items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))] || items[0]).focus();
+        }
+      });
+    }
+    usageOutside = () => { yclose(); if (pinned) { pinned = null; pop.classList.remove("pinned"); hide(); } };
     document.addEventListener("click", usageOutside);
   }
 

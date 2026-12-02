@@ -431,6 +431,7 @@ class Watcher:
         self.last_error: str | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.extra: Callable[[], object] | None = None  # 매번 확인 전에 할 일(프로그램 입력을 엑셀에 쓰기, psd/excel_write.py)
 
     @property
     def running(self) -> bool:
@@ -453,6 +454,11 @@ class Watcher:
         while not self._stop.is_set():
             wait = self.interval
             try:
+                if self.extra:
+                    try:
+                        self.extra()
+                    except Exception:
+                        log.exception("입력 기록을 엑셀에 쓰지 못함")
                 out = check_once(self.compare, full=full)
                 full = False
                 self.last_error = None

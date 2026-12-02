@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -32,7 +32,7 @@ from psd.cycle import (
     period_average_af,
     reference_climate,
 )
-from psd import link
+from psd import link, snapshot
 from psd.db import SessionLocal, engine, get_session
 from psd.excel_io import (
     REASON_CODE_TO_LABEL,
@@ -509,6 +509,10 @@ def _ensure_weather_table() -> None:
     WeatherSetting.__table__.create(engine, checkfirst=True)
     StatusSetting.__table__.create(engine, checkfirst=True)  # 교체임박 기준(2026-11-28)도 같이
     AnalysisSetting.__table__.create(engine, checkfirst=True)  # 고장 경향 기준(2026-11-30)도 같이
+    from psd.models import ExcelOutbox, StatusSnapshot
+
+    StatusSnapshot.__table__.create(engine, checkfirst=True)
+    ExcelOutbox.__table__.create(engine, checkfirst=True)  # 프로그램 입력 → 엑셀 쓸 차례(2026-12-01)  # 반영 직전 상태(2026-12-01, 첫 화면 "바뀐 것")
 
 
 def _warm_up() -> None:
@@ -1526,7 +1530,7 @@ MISSING_WARN = 20  # 엑셀에서 빠진 기록이 이만큼 넘으면 "다른 �
 
 
 def _sync(db: Session, content: bytes, file_name: str, delete_missing: bool, uploaded_by: str | None = None,
-          source: str | None = None, counts_only: bool = False) -> dict:
+          source: str | None = None, counts_only: bool = False, with_changes: bool = True) -> dict:
     """엑셀을 DB와 비교하고 엑셀에 맞춘다(flush까지만). 커밋·롤백은 부르는 쪽이 정한다 —
     비교 화면·정비기록 시연은 롤백, "반영하기"는 커밋. source="link"는 연동 파일 감지로 반영한 것(업로드 이력에 표시).
     counts_only면 건수·줄만 내고 기록은 넣지 않는다 — 교체주기 영향(changes) 계산이 수십 초 걸려서, 연동 파일 감지는 이것만 쓴다.
@@ -1598,7 +1602,7 @@ def _sync(db: Session, content: bytes, file_name: str, delete_missing: bool, upl
     if counts_only or (not to_insert and not to_delete):
         return result  # 바뀌는 게 없으면 이력도 남기지 않는다
 
-    before = _group_snapshot(db, keys)
+    before = _group_snapshot(db, keys) if with_changes else None  # 수명 보정을 두 번 다시 계산해 몇 초 걸린다 — 한 건 입력은 생략
     batch = UploadBatch(
         file_name=file_name[:255], scope_from=scope_from, scope_to=scope_to, station_count=len(station_ids),
         inserted=len(d.new), updated=len(d.changed), deleted=result["deleted"], removed=[_record_dict(r) for r in to_delete],
@@ -1614,7 +1618,7 @@ def _sync(db: Session, content: bytes, file_name: str, delete_missing: bool, upl
     _recompute_parts(db, part_keys)
     db.flush()
     result["batch_id"] = batch.id
-    result["changes"] = _changes(db, before, _group_snapshot(db, keys))
+    result["changes"] = _changes(db, before, _group_snapshot(db, keys)) if with_changes else []
     return result
 
 
@@ -1689,7 +1693,9 @@ async def sync_replacement_records(background: BackgroundTasks, file: UploadFile
                                    uploaded_by: str | None = Form(None), db: Session = Depends(get_db)):
     """비교 화면의 "반영하기": 엑셀에 맞춰 DB를 고치고 업로드 이력을 남긴다(열 형식은 psd/excel_io.py).
     uploaded_by는 화면에서 적은 올린 사람 이름(선택) — 이력에서 누가 올렸는지 보려고(2026-11-02)."""
-    result = _sync(db, await file.read(), file.filename or "업로드.xlsx", delete_missing, uploaded_by)
+    content = await file.read()
+    _snapshot_before_change(db)
+    result = _sync(db, content, file.filename or "업로드.xlsx", delete_missing, uploaded_by)
     db.commit()
     if result["batch_id"]:
         _auto_retrain(background, "upload")  # 기록이 바뀌었으면 AI 모델을 다시 학습해 보고, 나을 때만 바꾼다
@@ -1726,6 +1732,7 @@ def _link_try_compare(content: bytes, file_name: str, delete_missing: bool = Fal
 
 
 _link_watcher = link.Watcher(_link_compare)
+_link_watcher.extra = lambda: _flush_outbox()  # 10초마다: 프로그램 입력 중 엑셀에 아직 못 쓴 줄(엑셀이 열려 있었음)을 쓴다
 
 _HASH = r"^[0-9a-f]{64}$"
 
@@ -1794,6 +1801,38 @@ def _snap_info(p, snap: link.Snapshot) -> dict:
 def link_status(db: Session = Depends(get_db)):
     """연동 상태(경로·마지막 확인·감지·반영·알림·감지 기록). 화면 위 알림이 10초마다 부른다."""
     return link.status_dict(db, _link_watcher)
+
+
+_BROWSE_SCRIPT = r"""
+import sys, tkinter as tk
+from tkinter import filedialog
+root = tk.Tk(); root.withdraw(); root.attributes("-topmost", True)
+p = filedialog.askopenfilename(title="연동할 정비기록 엑셀 고르기", filetypes=[("Excel", "*.xlsx")])
+root.destroy()
+sys.stdout.buffer.write((p or "").encode("utf-8"))
+"""
+
+
+@app.post("/api/link/browse")
+def link_browse(request: Request):
+    """처음 연동할 때 "파일 고르기"(2026-12-01): 서버 PC에 Windows 파일 고르기 창을 띄워 전체 경로를 돌려준다.
+    브라우저는 고른 파일의 경로를 알려 주지 않아서다. 창은 서버 PC에 뜨므로 그 PC에서 연 화면(localhost)에서만 된다 —
+    다른 PC에서는 경로를 직접 적는다. 창은 따로 띄운 파이썬에서 열어(tkinter는 서버 스레드에서 불안정) 2분 안에 고르지 않으면 닫는다."""
+    import subprocess
+    import sys
+
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "파일 고르기 창은 서버 PC에서만 열 수 있습니다 — 경로를 직접 적으세요")
+    try:
+        out = subprocess.run([sys.executable, "-I", "-c", _BROWSE_SCRIPT], capture_output=True, timeout=120,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        return {"path": None, "cancelled": True}
+    p = out.stdout.decode("utf-8", "replace").strip()
+    if not p:
+        return {"path": None, "cancelled": True}
+    return {"path": str(Path(p)), "cancelled": False}
 
 
 @app.post("/api/link/preview")
@@ -1875,6 +1914,7 @@ def link_apply(body: LinkApplyIn, background: BackgroundTasks, db: Session = Dep
             link.note_compare(db, st, snap, result, error)
             db.commit()
             raise HTTPException(409, "비교한 뒤 연동 파일이 또 바뀌었습니다 — 최신 내용으로 다시 비교하세요")
+        _snapshot_before_change(db)
         result = _sync(db, snap.content, p.name, body.delete_missing, body.uploaded_by, source="link")
         link.mark_applied(db, st, snap, result)
         db.commit()
@@ -1893,6 +1933,203 @@ def link_dismiss(body: LinkHashIn, db: Session = Depends(get_db)):
         link.dismiss(db, st)
         db.commit()
     return link.status_dict(db, _link_watcher)
+
+
+# ---------- 첫 화면 "이번 달 할 일"(2026-12-01) ----------
+# 담당자의 한 달 흐름(반영 → 바뀐 것 → 챙길 것 → 점검표)에 맞춘 요약. 계산은 화면들과 같은 상태(psd/status.py)를 그대로 쓴다.
+
+
+def _snapshot_before_change(db: Session) -> None:
+    """기록을 바꾸기 직전: 지금 상태를 남겨 첫 화면에서 "지난 반영 이후 바뀐 것"을 보여 준다(psd/snapshot.py). 실패해도 반영은 한다."""
+    try:
+        with db.begin_nested():
+            snapshot.take_before_change(db, all_unit_statuses(db))
+    except Exception:
+        link.log.exception("반영 전 상태를 남기지 못했습니다(바뀐 것 비교만 빠짐)")
+
+
+@app.get("/api/home")
+def home_summary(db: Session = Depends(get_db)):
+    """첫 화면 요약: 데이터가 언제까지인지, 지난 반영 이후 바뀐 것, 부품별로 묶은 챙길 것, 반복 고장 의심 문."""
+    statuses = all_unit_statuses(db)
+    names = {s.id: s.name for s in db.execute(select(Station)).scalars()}
+    first, last, n = db.execute(select(func.min(ReplacementRecord.replaced_on), func.max(ReplacementRecord.replaced_on),
+                                       func.count(ReplacementRecord.id))).one()
+    latest = _latest_active_batch_id(db)
+    b = db.get(UploadBatch, latest) if latest else None
+
+    by_code: dict[str, list[UnitStatus]] = {}
+    for u in statuses:
+        by_code.setdefault(u.part_type_code, []).append(u)
+    parts = []
+    for p in PART_TYPES:
+        us = by_code.get(p["code"], [])
+        if not us:
+            continue
+        hot = [u for u in us if u.status in ("빨강", "노랑")]
+        parts.append({
+            "code": p["code"], "name": p["name"], "group": GROUP_BY_CODE[p["code"]],
+            "counts": counts(us), "total": len(us),
+            "stations": len({u.station_id for u in hot}),  # 높음·보통이 있는 역 수
+            "prob": round(max(u.prob for u in us), 4),
+            "expected": round(sum(u.prob for u in us), 1),  # 노선 전체 6개월 예상 고장 = 예비품을 가늠하는 값
+        })
+    parts.sort(key=lambda x: (-x["counts"]["빨강"], -x["counts"]["노랑"], -x["expected"]))
+
+    ch = snapshot.changes_since_last_batch(db, statuses)
+    if ch:
+        for g in ch["up"] + ch["down"]:
+            g["station_name"], g["part_name"] = names[g["station_id"]], NAME_BY_CODE[g["part_type_code"]]
+
+    rd = repeat_doors(db)
+    return {
+        "today": date.today(),
+        "data": {"records": n, "from": first, "to": last,
+                 "last_batch": {"id": b.id, "file_name": b.file_name, "uploaded_at": b.uploaded_at, "inserted": b.inserted,
+                                "updated": b.updated, "deleted": b.deleted, "source": b.source} if b else None},
+        "changes": ch,
+        "parts": parts,
+        "repeat": {"rule": rd["rule"], "doors": rd["doors"]},
+    }
+
+
+def _last_failures(db: Session) -> dict[tuple[int, int | None, str], date]:
+    """(역, 문, 부품 종류) → 마지막 사후조치(고장) 날. 점검표의 "마지막 고장"."""
+    q = (select(ReplacementRecord.station_id, ReplacementRecord.door_id, ReplacementPart.part_type_code,
+                func.max(ReplacementRecord.replaced_on))
+         .join(ReplacementPart, ReplacementPart.record_id == ReplacementRecord.id)
+         .where(ReplacementRecord.reason == "fail")
+         .group_by(ReplacementRecord.station_id, ReplacementRecord.door_id, ReplacementPart.part_type_code))
+    return {(st, door, code): day for st, door, code, day in db.execute(q)}
+
+
+@app.get("/api/checklist")
+def download_checklist(level: str = "all", db: Session = Depends(get_db)):
+    """이번 달 점검표(엑셀): 업체 → 역(노선 순) → 문 → 부품 순서의 체크리스트와 반복 고장 의심 문.
+    level = "high"면 높음만, 그 밖엔 높음·보통. 점검 결과·조치·점검자·날짜 칸은 비워 현장에서 적게 한다."""
+    from psd.report_excel import build_checklist_workbook
+
+    if level not in ("high", "all"):
+        raise HTTPException(400, "level은 high 또는 all")
+    today = date.today()
+    want = {"빨강"} if level == "high" else {"빨강", "노랑"}
+    stations = {s.id: s for s in db.execute(select(Station)).scalars()}
+    doors = {d.id: d for d in db.execute(select(Door)).scalars()}
+    rd = repeat_doors(db)
+    rep_ids = {d["door_id"] for d in rd["doors"]}
+    last = _last_failures(db)
+    side_rank = {k: i for i, k in enumerate(SIDES)}
+    part_rank = {p["code"]: i for i, p in enumerate(PART_TYPES)}
+
+    def vendor(sid: int) -> str:
+        return STATION_BY_ID[sid].vendor if sid in STATION_BY_ID else ""
+
+    rows = []
+    for u in all_unit_statuses(db):
+        if u.status not in want:
+            continue
+        d = doors.get(u.door_id) if u.door_id else None
+        rows.append({
+            "vendor": vendor(u.station_id), "seq": stations[u.station_id].seq, "station": stations[u.station_id].name,
+            "side": SIDES.get(d.side, d.side) if d else "역 장비", "door": f"{d.car}-{d.position}" if d else "-",
+            "sort": (side_rank.get(d.side, 9), d.car, d.position) if d else (99, 0, 0),
+            "part": NAME_BY_CODE[u.part_type_code], "part_rank": part_rank[u.part_type_code],
+            "status": u.status, "prob": u.prob, "repeat": bool(u.door_id and u.door_id in rep_ids),
+            "last_fail": last.get((u.station_id, u.door_id, u.part_type_code)),
+        })
+    rows.sort(key=lambda r: (r["vendor"] or "~", r["seq"], r["sort"], r["part_rank"]))
+    repeat_rows = sorted(
+        ({"vendor": vendor(x["station_id"]), "seq": stations[x["station_id"]].seq, "station": x["station_name"],
+          "side": SIDES.get(x["side"], x["side"]), "door": x["no"], "failures": x["failures"], "peer_mean": x["peer_mean"],
+          "parts": ", ".join(f"{p['name']} {p['count']}" for p in x["by_part"]), "last": x["last"]} for x in rd["doors"]),
+        key=lambda r: (r["vendor"] or "~", r["seq"], r["side"], r["door"]))
+    label = "높음" if level == "high" else "높음·보통"
+    wb = build_checklist_workbook(rows, repeat_rows, f"동해선 PSD 점검표 — 앞으로 6개월 고장 가능성 {label}", today,
+                                  rd["rule"]["window_years"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return _xlsx_response(buf.getvalue(), f"PSD_점검표_{label}_{today:%Y%m%d}.xlsx", "PSD_checklist.xlsx")
+
+
+# ---------- 프로그램에서 기록 입력 → DB + 연동 엑셀(2026-12-01, psd/excel_write.py) ----------
+
+
+class EntryIn(BaseModel):
+    day: date
+    station_id: int
+    unit_code: str = Field(max_length=20)
+    reason: str = Field(pattern="^(fail|prev)$")
+    action: str = Field(max_length=20)
+    side: str | None = Field(default=None, max_length=2)
+    door_no: str | None = Field(default=None, max_length=10)
+    symptom: str | None = Field(default=None, max_length=50)
+    cause: str | None = Field(default=None, max_length=500)
+    action_detail: str | None = Field(default=None, max_length=500)
+    worker: str | None = Field(default=None, max_length=50)
+    entered_by: str | None = Field(default=None, max_length=50)
+
+
+def _flush_outbox() -> dict:
+    from psd import excel_write
+
+    with SessionLocal() as db:
+        return excel_write.flush(db)
+
+
+@app.post("/api/replacement-records/entry", status_code=201)
+def enter_record(body: EntryIn, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """정비기록 한 건을 프로그램에서 입력한다: DB에 바로 넣고(업로드 이력 "프로그램 입력", 되돌리기 됨), 연동 파일이 있으면 그 엑셀
+    마지막 줄 아래에도 같은 양식으로 쓴다. Excel에서 열려 있으면 닫힌 뒤 감시 스레드가 쓴다. 엑셀이 원본이라는 원칙은 그대로 —
+    엑셀에 쓴 줄은 DB와 같아 연동 비교에서 "같음"으로 넘어간다."""
+    from psd.models import ExcelOutbox
+
+    st = db.get(Station, body.station_id)
+    if st is None or not st.in_service:
+        raise HTTPException(400, "운영 중인 역이 아닙니다")
+    if body.unit_code not in NAME_BY_CODE:
+        raise HTTPException(400, "부품을 고르세요")
+    if body.action not in ACTIONS:
+        raise HTTPException(400, "조치사항을 고르세요")
+    if body.day > date.today():
+        raise HTTPException(400, "발생일은 미래일 수 없습니다")
+    unit = next(p for p in PART_TYPES if p["code"] == body.unit_code)
+    if unit["unit"] == "door" and (body.side not in SIDES or not body.door_no):
+        raise HTTPException(400, "문 단위 부품은 선로와 출입문을 고르세요")
+    clean = lambda s: (s or "").strip() or None  # noqa: E731
+    info = {k: getattr(st, k) for k in STATION_INFO_FIELDS if getattr(st, k, None) not in (None, "")}
+    row = record_row(day=body.day, station=st.name, reason=body.reason, unit_code=body.unit_code, action=body.action,
+                     side=body.side if unit["unit"] == "door" else None, door_no=body.door_no if unit["unit"] == "door" else None,
+                     symptom=clean(body.symptom), cause_text=clean(body.cause), action_detail=clean(body.action_detail),
+                     worker=clean(body.worker), station_info=info)
+    _snapshot_before_change(db)
+    result = _sync(db, rows_to_excel_bytes([row]), "프로그램 입력", False, body.entered_by, source="entry", with_changes=False)
+    if result["counts"]["changed"] or result["counts"]["db_duplicates"]:
+        db.rollback()
+        raise HTTPException(409, "같은 날 같은 곳·같은 부품 기록이 이미 있습니다 — 그 기록은 엑셀에서 고치세요")
+    if not result["batch_id"]:
+        db.rollback()
+        raise HTTPException(409, "똑같은 기록이 이미 있습니다")
+    from psd.models import LinkedFile
+
+    lf = db.get(LinkedFile, 1)
+    path = lf.path if lf else None
+    if path:
+        db.add(ExcelOutbox(created_at=datetime.now(), path=path, batch_id=result["batch_id"], row=row))
+    db.commit()
+    excel = {"linked": bool(path), "path": path, "written": False, "row_no": None, "waiting": 0, "error": None}
+    if path:
+        f = _flush_outbox()
+        excel.update(written=f["written"] > 0 and f["waiting"] == 0, row_no=f["row_no"], waiting=f["waiting"], error=f["error"])
+    _auto_retrain(background, "upload")
+    return {"batch_id": result["batch_id"], "excel": excel}
+
+
+@app.get("/api/replacement-records/outbox")
+def excel_outbox_status(db: Session = Depends(get_db)):
+    """엑셀에 아직 못 쓴 입력 기록(Excel이 열려 있는 등)."""
+    from psd import excel_write
+
+    return excel_write.pending_status(db)
 
 
 # ---------- 업로드 이력·되돌리기 ----------
@@ -1916,7 +2153,7 @@ def list_upload_batches(limit: int = 20, db: Session = Depends(get_db)):
                 "scope_from": b.scope_from, "scope_to": b.scope_to, "station_count": b.station_count,
                 "inserted": b.inserted, "updated": b.updated, "deleted": b.deleted,
                 "undone_at": b.undone_at, "can_undo": b.id == latest, "uploaded_by": b.uploaded_by,
-                "source": b.source, "source_label": "연동 파일 감지" if b.source == "link" else "화면에서 올림",
+                "source": b.source, "source_label": {"link": "연동 파일 감지", "entry": "프로그램 입력"}.get(b.source, "화면에서 올림"),
             }
             for b in batches
         ],
@@ -1937,6 +2174,7 @@ def undo_upload_batch(batch_id: int, background: BackgroundTasks, db: Session = 
     if batch.id != _latest_active_batch_id(db):
         raise HTTPException(409, "가장 최근 업로드부터 차례로 되돌릴 수 있습니다")
 
+    _snapshot_before_change(db)
     added = (
         db.execute(select(ReplacementRecord).options(joinedload(ReplacementRecord.parts)).where(ReplacementRecord.batch_id == batch.id))
         .unique().scalars().all()

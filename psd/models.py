@@ -305,3 +305,38 @@ class StatusSetting(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime)
     updated_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class StatusSnapshot(Base):
+    """기록을 반영하기 직전의 부품 상태(2026-12-01, 첫 화면 "지난 반영 이후 바뀐 것" — psd/snapshot.py).
+
+    base_batch_id = 찍을 때 가장 최근(안 되돌린) 업로드 id — "그 업로드까지 반영된 상태"라는 뜻. 업로드가 없으면 비운다.
+    같은 base로 다시 찍으면 덮어쓴다(반영 직전 값이 맞아야 해서). parts = {부품 id: [상태 코드, 6개월 고장 가능성]}.
+    """
+
+    __tablename__ = "status_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    taken_at: Mapped[dt.datetime] = mapped_column(DateTime)
+    base_batch_id: Mapped[int | None] = mapped_column(nullable=True)
+    parts: Mapped[dict] = mapped_column(JSON)
+
+
+class ExcelOutbox(Base):
+    """프로그램에서 입력한 정비기록을 연동 엑셀에 쓸 차례(2026-12-01, psd/excel_write.py).
+
+    기록은 입력하자마자 DB에 들어가고, 엑셀엔 여기 줄을 차례로 쓴다. Excel에서 열려 있으면 기다렸다가(감시 스레드가 10초마다)
+    닫히면 쓴다. written_at이 차면 끝, row_no = 엑셀 몇 행에 썼는지.
+    """
+
+    __tablename__ = "excel_outbox"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime)
+    path: Mapped[str] = mapped_column(String(500))
+    batch_id: Mapped[int | None] = mapped_column(nullable=True)  # 이 기록을 넣은 업로드 이력(되돌리기와 짝)
+    row: Mapped[dict] = mapped_column(JSON)  # 양식 한 줄(psd/excel_io.record_row)
+    written_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    row_no: Mapped[int | None] = mapped_column(nullable=True)
+    attempts: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)

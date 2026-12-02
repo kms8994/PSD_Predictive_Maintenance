@@ -178,3 +178,79 @@ def build_report_workbook(
     ws.auto_filter.ref = ws.dimensions
     _widths(ws, [10, 12, 11, 16, 11, 14, 12, 12, 16, 13, 26])
     return wb
+
+
+def _print_setup(ws, header_row: int, last_col: int) -> None:
+    """A4 가로, 너비를 한 장에 맞춤, 머리 줄을 쪽마다 되풀이 — 현장에 출력해 들고 가는 표라서."""
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_title_rows = f"{header_row}:{header_row}"
+    ws.print_area = f"A1:{get_column_letter(last_col)}{ws.max_row}"
+    ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
+
+
+def build_checklist_workbook(rows: list[dict], repeat_rows: list[dict], title: str, today: date, window_years: int) -> Workbook:
+    """이번 달 점검표(2026-12-01, 첫 화면 "점검표 내려받기").
+
+    rows: 부품 한 줄씩(업체·역·선로·문·부품·상태·가능성·반복 고장 의심·마지막 고장), 이미 업체 → 역 → 문 → 부품 순.
+    repeat_rows: 반복 고장 의심 문. 점검 결과·조치 내용·점검자·점검일 칸은 비워 둔다(현장에서 적음).
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "점검표"
+    ws["A1"] = title
+    ws["A1"].font = Font(bold=True, size=14)
+    n_st = len({r["station"] for r in rows})
+    ws["A2"] = (f"기준일 {today:%Y.%m.%d} · {n_st}개 역 · 부품 {len(rows):,}개 · 문마다 부품 한 줄 · "
+                "점검 결과·조치·점검자·점검일 칸은 현장에서 적어 주세요")
+    ws["A2"].font = Font(color="666666")
+    head = ["업체", "역", "선로", "문", "부품", "상태", "6개월 안\n고장 가능성", "반복 고장\n의심 문", "마지막 고장",
+            "점검 결과\n(이상 없음/조치)", "조치 내용", "점검자", "점검일"]
+    _header(ws, 4, head)
+    ws.row_dimensions[4].height = 32
+    prev = None
+    for i, r in enumerate(rows, start=5):
+        vals = [r["vendor"] or "-", r["station"], r["side"], r["door"], r["part"], None, pct_text(r["prob"]),
+                "↻ 의심" if r["repeat"] else "", f"{r['last_fail']:%Y.%m.%d}" if r["last_fail"] else "기록 없음", "", "", "", ""]
+        for col, v in enumerate(vals, start=1):
+            c = ws.cell(row=i, column=col, value=v)
+            c.border = THIN
+            c.alignment = Alignment(vertical="center", horizontal="center" if col in (1, 3, 4, 7, 8, 9) else "left")
+        _status_cell(ws.cell(row=i, column=6), r["status"])
+        if r["repeat"]:
+            ws.cell(row=i, column=8).font = Font(bold=True, color="7A4BC2")
+        if prev is not None and prev != r["station"]:  # 역이 바뀌는 줄 위에 굵은 선 — 출력했을 때 역 단위로 끊어 보이게
+            for col in range(1, len(head) + 1):
+                c = ws.cell(row=i, column=col)
+                c.border = Border(left=THIN.left, right=THIN.right, bottom=THIN.bottom, top=Side(style="medium", color="1D5EA8"))
+        prev = r["station"]
+    if not rows:
+        ws.cell(row=5, column=1, value="해당하는 부품이 없습니다.")
+    _widths(ws, [8, 10, 9, 6, 15, 8, 11, 10, 12, 16, 26, 10, 11])
+    _print_setup(ws, 4, len(head))
+
+    ws = wb.create_sheet("반복 고장 의심 문")
+    ws["A1"] = "반복 고장 의심 문 — 부품보다 문 자체(설치·정렬·주변 환경)를 함께 볼 곳"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A2"] = f"최근 {window_years}년 고장이 같은 역 다른 문보다 유난히 많은 문 · 기준일 {today:%Y.%m.%d}"
+    ws["A2"].font = Font(color="666666")
+    head2 = ["업체", "역", "선로", "문", f"최근 {window_years}년\n고장", "같은 역\n다른 문 평균", "고장 난 부품", "마지막 고장",
+             "점검 결과", "조치 내용", "점검자", "점검일"]
+    _header(ws, 4, head2)
+    ws.row_dimensions[4].height = 32
+    for i, r in enumerate(repeat_rows, start=5):
+        vals = [r["vendor"] or "-", r["station"], r["side"], r["door"], r["failures"],
+                round(r["peer_mean"], 1) if r["peer_mean"] is not None else "-", r["parts"],
+                f"{r['last']:%Y.%m.%d}" if r["last"] else "-", "", "", "", ""]
+        for col, v in enumerate(vals, start=1):
+            c = ws.cell(row=i, column=col, value=v)
+            c.border = THIN
+            c.alignment = Alignment(vertical="center", wrap_text=col == 7, horizontal="left" if col in (2, 7, 10) else "center")
+    if not repeat_rows:
+        ws.cell(row=5, column=1, value="반복 고장 의심 문이 없습니다.")
+    _widths(ws, [8, 10, 9, 6, 9, 11, 34, 12, 14, 26, 10, 11])
+    _print_setup(ws, 4, len(head2))
+    wb.active = 0
+    return wb
