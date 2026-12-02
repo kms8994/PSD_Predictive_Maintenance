@@ -429,6 +429,8 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .fdet > summary { margin: 14px 0 6px; }
 .fgh { margin: 12px 0 4px; font-size: 0.88rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .stcols svg { width: 100%; height: auto; display: block; }
+.stcols .lab { font-size: 15px; }
+.stcols .ax { font-size: 13px; }
 .stcols .hit { cursor: pointer; outline: none; }
 .stcols .hit:hover rect:first-child, .stcols .hit:focus-visible rect:first-child { fill: var(--accent-soft); }
 /* 역 × 부품 × 날씨 + 섞는 기준(2026-11-30) */
@@ -1137,6 +1139,7 @@ details.more[open] > summary { margin-bottom: 10px; }
     return `<section class="scards" aria-label="눈에 띄는 것">${c1}${c2}${c3}</section>`;
   }
   // 노선 상태(역마다 점): 챙길 것 화면에 있던 것을 역 탭 맨 위에도 둔다(2026-11-30)
+  // [AI] Claude Opus 5.5, 2026-11-30. 노선 상태를 역 탭 맨 위로 옮기는 초안 생성 후 화면 확인하며 위치·문구 수정.
   function routeMap(data) {
     return `<section class="map" aria-label="노선 상태">
         <div class="map-head"><h3>노선 상태</h3></div>
@@ -1330,6 +1333,7 @@ details.more[open] > summary { margin-bottom: 10px; }
   // 고장 비율 막대(1 = 기대만큼). 막대 + 80% 범위 선
   // 고장 비율 막대(2026-11-30 바꿈): 가운데 세로선 = 평소(1배). 많으면 오른쪽(빨강), 적으면 왼쪽(초록)으로 뻗는다.
   // 로그 눈금이라 2배와 절반이 같은 길이. max = 양 끝(max배 · 1/max배) — 표마다 가장 넓은 범위에 맞춘다(최소 ±25%). 가는 선 = 80% 범위
+  // [AI] Claude Opus 5.5, 2026-11-30. 가운데 기준선에서 양쪽으로 뻗는 막대 초안 생성 후 '= 평소' 표시를 빼고 '◀ 적음 | 많음 ▶' 머리글로 수정. 기록부 #2
   function ratioBar(r, lo, hi, max = 2) {
     const W = 180, H = W / 2, L = Math.log(Math.max(max, 1.01));
     const x = v => v == null || !isFinite(v) ? H : H + Math.max(-1, Math.min(1, (v > 0 ? Math.log(v) : -Infinity) / L)) * H;
@@ -1354,6 +1358,7 @@ details.more[open] > summary { margin-bottom: 10px; }
   function weekCell(r) {
     return `<td class="num small" title="${esc(tipOf(r))}">${xr(r.rr)}${r.verdict === "잦음" ? " " + vchip("잦음") : ""}</td>`;
   }
+  // [AI] Claude Opus 5.5, 2026-11-30. 역 × 달 히트맵 대신 '계절 편중 역' 목록으로 보여 주는 초안 생성 후 위치 이동. 기록부 #1
   function seasonStationBlock(w) {
     const ss = (w.station_season || []).slice(0, 8).map(x => `<tr><td>${esc(x.station_name)}</td><td>${x.season}</td><td class="num" title="${esc(tipOf(x))}"><b>${xr(x.rr)}</b></td></tr>`).join("");
     return !w.station_season ? "" : ss
@@ -1362,6 +1367,7 @@ details.more[open] > summary { margin-bottom: 10px; }
   }
   // 요인별 고장 증감 효과: 날씨 지표·날씨 조건·요일·공휴일·평년보다 …했던 달을 한데 모아
   //   그날(또는 일주일 뒤까지) 확실히 많음 → 많은 요인 / 확실히 적음 → 적은 요인 / 나머지 → 차이가 뚜렷하지 않은 요인
+  // [AI] Claude Opus 5.5, 2026-11-30. 요인별 고장 증감 효과(고장이 많은/적은/영향이 적은 요인)·시기·환경별 고장 초안 생성 후 묶음 기준과 이름을 짧게 수정. factorGroups, whenPanels 포함.
   const WX_DAY = { humid: "평년보다 습한 날", heat: "평년보다 더운 날", cold: "평년보다 추운 날", wind: "평년보다 바람 센 날" };
   const WX_MON = { humid: "평년보다 습했던 달", heat: "평년보다 더웠던 달", cold: "평년보다 추웠던 달", wind: "평년보다 바람 셌던 달" };
   const CAL_LABEL = { weekend: "토·일", holiday: "공휴일" };
@@ -1430,6 +1436,7 @@ details.more[open] > summary { margin-bottom: 10px; }
       </details>`;
   }
   // 어떤 날씨에 어떤 부품이(역 × 부품 × 날씨, 반반 기준) — 메인 078b43f에서 그대로 가져옴(2026-11-30)
+  // [AI] Claude Opus 5.5, 2026-11-30. 날씨별 부품 고장 표(LOC_WORDS ~ setupPw)를 메인 078b43f에서 거의 그대로 옮김. 빠진 LOC_WORDS 추가, 맞지 않는 안내 문구 삭제, 제목 변경. 기록부 #4
   // 날씨별 높은/낮은 쪽 이름(메인 078b43f) — 부품 × 날씨 표 머리글이 쓴다. [역 쪽 높은/낮은, 날 쪽 높은/낮은]
   const LOC_WORDS = {
     humid: ["습도가 높은 역", "낮은 역", "습도가 높은 날", "낮은 날"],
@@ -1532,17 +1539,18 @@ details.more[open] > summary { margin-bottom: 10px; }
   }
   // 역별 고장 가로 그래프(2026-11-30): 노선 순서대로 역마다 막대, 가운데 선 = 평소. 위 = 많음(빨강), 아래 = 적음(초록).
   // 로그 눈금(표의 막대와 같은 양 끝 lim). 판정이 확실한 역만 진하게, 세로 가는 선 = 80% 범위. 막대를 누르면 그 역
+  // [AI] Claude Opus 5.5, 2026-11-30. 역별 고장을 노선 순서 가로 막대로 그리는 초안 생성 후 화면 확인하며 수정. 기록부 #2
   function stationCols(stations, selSt, lim) {
     const list = [...stations].sort((a, b) => a.station_id - b.station_id);
-    const W = 1100, H = 270, L = 46, R = 8, T = 22, B = 74, ph = H - T - B, n = list.length, bw = (W - L - R) / n, mid = T + ph / 2;
+    const W = 1100, H = 360, L = 52, R = 8, T = 24, B = 96, ph = H - T - B, n = list.length, bw = (W - L - R) / n, mid = T + ph / 2;
     const LL = Math.log(Math.max(lim, 1.01));
     const y = v => v == null || !isFinite(v) || v <= 0 ? mid : mid - Math.max(-1, Math.min(1, Math.log(v) / LL)) * ph / 2;
     const cols = list.map((s, i) => {
-      const cx = L + bw * (i + 0.5), w = Math.min(26, bw * 0.62), r = s.ratio, yr = y(r);
+      const cx = L + bw * (i + 0.5), w = Math.min(34, bw * 0.72), r = s.ratio, yr = y(r);
       const sure = s.verdict === "잦음" || s.verdict === "드묾", col = r >= 1 ? "var(--red)" : "var(--green)";
       const rng = s.lo != null && s.hi != null ? `<line x1="${cx}" x2="${cx}" y1="${y(s.hi)}" y2="${y(s.lo)}" stroke="var(--ink)" stroke-width="1" opacity=".3"/>` : "";
-      const val = `<text class="ax" x="${cx}" y="${r >= 1 ? yr - 5 : yr + 13}" text-anchor="middle"${sure ? ' style="font-weight:700;fill:var(--ink)"' : ""}>${xr(r).replace("평소", "0%")}</text>`;
-      const name = `<text class="lab" transform="translate(${cx + 4},${T + ph + 26}) rotate(-45)" text-anchor="end"${s.station_id === selSt ? ' style="font-weight:700"' : ""}>${esc(s.station_name)}</text>`;
+      const val = `<text class="ax" x="${cx}" y="${r >= 1 ? yr - 6 : yr + 15}" text-anchor="middle"${sure ? ' style="font-weight:700;fill:var(--ink)"' : ""}>${xr(r).replace("평소", "0%")}</text>`;
+      const name = `<text class="lab" transform="translate(${cx + 5},${T + ph + 30}) rotate(-45)" text-anchor="end"${s.station_id === selSt ? ' style="font-weight:700"' : ""}>${esc(s.station_name)}</text>`;
       const tip = `${s.station_name} · 평소 대비 ${xr(r)} · ${VERDICT[s.verdict] ? VERDICT[s.verdict][0] : s.verdict} · ${tipOf(s)}`;
       return `<g class="hit" data-an-st="${s.station_id}" tabindex="0" role="button" aria-label="${esc(tip)}"><title>${esc(tip)}</title>
         <rect x="${L + bw * i}" y="${T}" width="${bw}" height="${ph}" fill="${s.station_id === selSt ? "var(--accent-soft)" : "transparent"}"/>
