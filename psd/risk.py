@@ -30,7 +30,9 @@ from psd.calibrate import AGE_FACTOR, PSD_START
 from psd.catalog import PART_TYPES
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL_DIR = ROOT / "models"  # 버전마다 risk_v{id}.joblib (저장소에 안 올림)
+from psd.db import model_dir  # noqa: E402
+
+MODEL_DIR = model_dir()  # 버전마다 risk_v{id}.joblib (저장소에 안 올림). SQLite면 DB 파일 옆(psd/db.py model_dir)
 HORIZON_DAYS = 182  # 6개월
 VAL_MONTHS = 6  # 검증에 숨기는 마지막 스냅샷 달 수
 TOP_K = 100  # "위험도 상위 100개 중 실제로 고장 난 비율"

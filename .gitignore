@@ -20,3 +20,9 @@ PRD_스크린도어_부품교체주기예측.md
 최종제출 양식/
 .pytest_cache/
 models/
+
+# React 화면 개발용 패키지(빌드 결과 psd/web_dist는 올린다)
+frontend/node_modules/
+
+# 코레일 제출본(파이썬·분류표·시연용 DB가 들어감, scripts/make_bundle.py)
+제출본/

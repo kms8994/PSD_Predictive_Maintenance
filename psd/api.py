@@ -17,7 +17,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Requ
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import case, extract, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from psd.calibrate import MAX_YEARS, PSD_START, Calibrated, calibration_map
@@ -213,11 +213,15 @@ def get_today():
 @app.get("/api/part-types")
 def list_part_types(db: Session = Depends(get_db)):
     """예측 단위(장애부위 소분류) 목록과 양식의 조치·장애인지·선로. 화면의 고정 표시용 — 계산값은 아님.
-    taxonomy: 어느 분류표를 읽었는지("private" 실제 / "sample" 예시). status_default: 교체임박·주의 기본 기준(범례용)."""
+    taxonomy: 어느 분류표를 읽었는지("private" 실제 / "sample" 예시). status_default: 교체임박·주의 기본 기준(범례용).
+    dummy: 더미 기록(scripts/load_initial_records.py)이 들어 있는지 — 화면의 "더미 데이터" 표시는 이때만(2026-12-10, 실제 운영 DB엔 안 뜨게)."""
     from psd.calibrate import ALL_PARTS, status_rules
 
+    dummy = db.scalar(select(func.count(UploadBatch.id)).where(UploadBatch.file_name.like("초기데이터_정비기록_%"),
+                                                               UploadBatch.undone_at.is_(None))) > 0
     return {"part_types": PART_TYPES, "groups": GROUPS, "taxonomy": TAXONOMY.source, "line": LINE_NAME, "actions": ACTIONS,
-            "fault_type": FAULT_TYPE, "reasons": REASONS, "sides": SIDES, "status_default": status_rules(db)[ALL_PARTS]}
+            "fault_type": FAULT_TYPE, "reasons": REASONS, "sides": SIDES, "status_default": status_rules(db)[ALL_PARTS],
+            "dummy": dummy}
 
 
 def _cycle_map(db: Session) -> dict[tuple[int, str], CycleResult]:
@@ -1230,11 +1234,11 @@ def usage_chart(db: Session = Depends(get_db)):
     from psd.stations import VENDORS
 
     rows = db.execute(
-        select(func.year(ReplacementRecord.replaced_on), func.month(ReplacementRecord.replaced_on), ReplacementRecord.station_id,
+        select(extract("year", ReplacementRecord.replaced_on), extract("month", ReplacementRecord.replaced_on), ReplacementRecord.station_id,
                ReplacementPart.part_type_code, func.count())
         .join(ReplacementPart, ReplacementPart.record_id == ReplacementRecord.id)
         .where(ReplacementRecord.action.in_(("full", "partial")))
-        .group_by(func.year(ReplacementRecord.replaced_on), func.month(ReplacementRecord.replaced_on), ReplacementRecord.station_id,
+        .group_by(extract("year", ReplacementRecord.replaced_on), extract("month", ReplacementRecord.replaced_on), ReplacementRecord.station_id,
                   ReplacementPart.part_type_code)
     ).all()
     fc = _budget(db, None)
@@ -1699,7 +1703,20 @@ async def sync_replacement_records(background: BackgroundTasks, file: UploadFile
     db.commit()
     if result["batch_id"]:
         _auto_retrain(background, "upload")  # 기록이 바뀌었으면 AI 모델을 다시 학습해 보고, 나을 때만 바꾼다
+        _recheck_link(background, db, result["batch_id"])
     return result
+
+
+def _recheck_link(background: BackgroundTasks, db: Session, batch_id: int) -> None:
+    """연동 파일이 아닌 길(파일 올리기·되돌리기)로 DB가 바뀌면 연동 파일과의 비교를 다시 한다(2026-12-10).
+    감시는 파일이 바뀔 때만 비교해서, 예: 프로그램 입력을 되돌리면 엑셀엔 그 줄이 남았는데 "DB와 같음"으로 남아 있었다.
+    연동 파일로 반영한 업로드를 되돌린 경우는 "되돌림" 상태를 그대로 둔다(link.on_batch_undone)."""
+    from psd.models import LinkedFile
+
+    st = db.get(LinkedFile, 1)
+    if st is None or not st.path or st.applied_batch_id == batch_id:
+        return
+    background.add_task(link.check_once, _link_compare, full=True, recompare=True)
 
 
 # ---------- 원본 엑셀 연동(psd/link.py, 날씨_역분석_엑셀연동_설계.md 4장, 2026-11-27) ----------
@@ -2193,6 +2210,7 @@ def undo_upload_batch(batch_id: int, background: BackgroundTasks, db: Session = 
     link.on_batch_undone(db, batch.id)
     db.commit()
     _auto_retrain(background, "undo")
+    _recheck_link(background, db, batch.id)
     return {"file": batch.file_name, "deleted": len(added), "restored": len(restore)}
 
 
@@ -2388,7 +2406,9 @@ def download_all_stations_report_pdf(db: Session = Depends(get_db)):
 # ---------- 화면 (설계_v2.md 6-3, MVP_계획.md 5단계) ----------
 # 목업(목업/동해선_PSD_교체주기_목업.html)은 그대로 두고, 실제 API로 연결한 화면만 여기서 띄운다.
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
+# React 빌드 결과(frontend → psd/web_dist, 2026-12-03)가 있으면 그걸 띄우고, 없으면 옛 한 파일 화면(psd/web)을 띄운다
+_DIST_DIR = Path(__file__).resolve().parent / "web_dist"
+WEB_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else Path(__file__).resolve().parent / "web"
 
 
 @app.middleware("http")

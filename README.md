@@ -10,6 +10,13 @@
 - 진행 상황: [MVP_계획.md](MVP_계획.md)
 - 화면 방향성(가정 날씨로 만든 참고용 목업, 실제 계산과는 다름): [목업/동해선_PSD_교체주기_목업.html](목업/동해선_PSD_교체주기_목업.html)
 
+## 코레일 제출본 (설치 없이 두 번 클릭, 2026-12-10)
+
+`python scripts/make_bundle.py` → `제출본/동해선_PSD_교체관리/`(+ 같은 이름 .zip). 파이썬·패키지를 폴더 안에 넣고(이 PC에서 돌려 본
+버전 그대로), DB는 SQLite 파일이라 받는 쪽은 압축을 풀고 `실행.bat`만 두 번 클릭한다(처음엔 DB를 만들고 브라우저가 열림,
+`scripts/start.py`). `시연용_실행.bat`은 더미 기록이 든 시연용 DB(`data/private/psd_demo.db`, 주소 :8001)로 따로 켠다.
+코레일 분류표가 들어가므로 `제출본/`은 저장소에 올리지 않는다(`.gitignore`). `제출본/사용설명서.pdf`가 있으면 같이 넣는다.
+
 ## 다른 컴퓨터에서 처음 설치하기
 
 날씨 집계 결과(`data/processed/aws_weather_daily.csv`)는 저장소에 들어 있어서, 날씨를 다시 받지
@@ -18,8 +25,10 @@
 ### 1. 준비물
 
 - Python 3.10 이상
-- MySQL 8.0 (서버가 켜져 있어야 함)
 - Git
+- (선택) MySQL 8.0 — 없으면 DB는 SQLite 파일 `data/private/psd.db` 하나다(`psd/db.py`, 2026-12-10). `.env`에 `DB_HOST`가 있으면
+  MySQL, 없으면 SQLite(`DB_BACKEND=sqlite|mysql`로 직접 고름, `DB_SQLITE_PATH`로 파일 위치). AI 모델 파일은 SQLite면 DB 옆
+  `<이름>_models/`, MySQL이면 `models/`.
 
 ### 2. 내려받기와 패키지 설치
 
@@ -35,9 +44,9 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 3. MySQL에 DB와 전용 계정 만들기
+### 3. (MySQL을 쓸 때만) DB와 전용 계정 만들기
 
-MySQL에 root로 접속해서(`mysql -u root -p`) 한 번만 실행한다. `<비밀번호>`는 직접 정한다:
+SQLite로 쓰면 3·4단계는 건너뛴다. MySQL에 root로 접속해서(`mysql -u root -p`) 한 번만 실행한다. `<비밀번호>`는 직접 정한다:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS psd CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -46,7 +55,7 @@ GRANT ALL PRIVILEGES ON psd.* TO 'psd_app'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
-### 4. `.env` 만들기
+### 4. (MySQL을 쓸 때만) `.env` 만들기
 
 `.env.example`을 복사해 `.env`로 저장하고 `DB_PASSWORD`에 3단계의 비밀번호를 넣는다.
 `.env`는 비밀번호가 들어 있어 저장소에 올라가지 않는다(`.gitignore`).
@@ -110,12 +119,27 @@ DB의 정비 기록으로 첫 모델(v1)을 학습해 `models/risk_v1.joblib`에
 
 ```bash
 uvicorn psd.api:app --reload
+python scripts/start.py   # 또는: DB가 비었으면 5단계를 대신 하고 서버를 켠 뒤 브라우저를 연다(제출본의 실행.bat이 이것)
 ```
 
 브라우저에서 `http://127.0.0.1:8000/` 을 연다. API 문서는 `http://127.0.0.1:8000/docs`.
 
 PDF 보고서의 한글 글꼴은 Windows의 맑은 고딕을 쓰고, 없으면(macOS·Linux) PDF 뷰어의 기본 한글 글꼴로
 대신 나온다.
+
+화면은 React(`frontend/`)이고, 빌드 결과 `psd/web_dist/`를 서버가 띄운다(저장소에 포함 — 실행만 할 땐 Node 필요 없음).
+화면을 고칠 때만 Node가 필요하다.
+
+```bash
+cd frontend
+npm install
+npm run dev     # http://localhost:5173 (API는 8000으로 넘김)
+npm run build   # psd/web_dist 다시 만들기 — 고친 뒤 꼭 실행하고 같이 올린다
+```
+
+모든 탭이 React다: 탭 화면은 `frontend/src/views/`, 정비기록은 `frontend/src/records/`, 부품 패널은 `Drawer.jsx`.
+화면 이동(해시 주소, 뒤로 가기)은 `frontend/src/router.js`가 맡는다.
+`psd/web_dist`가 없으면 서버는 예전 화면 `psd/web/index.html`을 띄운다.
 
 ## 화면 구성
 

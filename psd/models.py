@@ -3,10 +3,16 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import JSON, BigInteger, Date, DateTime, Float, ForeignKey, String, func
+from sqlalchemy import JSON, BigInteger, Date, Float, ForeignKey, String, func
+from sqlalchemy import DateTime as _DateTime
+from sqlalchemy.dialects import sqlite as _sqlite
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from psd.db import Base
+
+# SQLite(psd/db.py 기본)는 시각을 마이크로초까지 저장한다 — MySQL DATETIME처럼 초까지만 둬서 화면·엑셀에 두 DB가 같게 보이게(2026-12-10)
+DateTime = _DateTime().with_variant(
+    _sqlite.DATETIME(storage_format="%(year)04d-%(month)02d-%(day)02d %(hour)02d:%(minute)02d:%(second)02d"), "sqlite")
 
 
 class Station(Base):
@@ -105,7 +111,7 @@ class UploadBatch(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     file_name: Mapped[str] = mapped_column(String(255))
-    uploaded_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+    uploaded_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.now, server_default=func.now())
     scope_from: Mapped[dt.date] = mapped_column(Date)  # 비교 범위: 파일의 가장 이른 날짜
     scope_to: Mapped[dt.date] = mapped_column(Date)  # ~ 가장 늦은 날짜
     station_count: Mapped[int] = mapped_column()  # 파일에 나온 역 수
@@ -142,7 +148,7 @@ class ReplacementRecord(Base):
     receiver: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 접수자
     received: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 접수일(양식이 "O월 O일 OO:OO" 같은 글이라 글로 둔다)
     completed: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 완료일(글)
-    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.now, server_default=func.now())
     created_by: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 조치자
     batch_id: Mapped[int | None] = mapped_column(ForeignKey("upload_batches.id"), nullable=True)  # 이 기록을 넣은 업로드
 
@@ -175,7 +181,7 @@ class CycleResult(Base):
     lo_years: Mapped[float] = mapped_column(Float)
     hi_years: Mapped[float] = mapped_column(Float)
     judgment: Mapped[str] = mapped_column(String(10))
-    computed_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+    computed_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.now, server_default=func.now())
 
     station: Mapped[Station] = relationship()
     part_type: Mapped[PartType] = relationship()
