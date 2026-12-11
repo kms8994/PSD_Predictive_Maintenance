@@ -1,4 +1,5 @@
-// 날씨·고장: 역 위치 × 날씨 × 고장, 어떤 날씨에 어떤 부품이(역 기록 섞기), 바닷가 비교, 더 보기(역 순위·언제·역 × 달)
+// 날씨·고장: 요약 카드 → 역 위치 × 날씨 × 고장 → 역별 고장 막대 → 언제(달별·요일별) → 어떤 날씨에 어떤 부품이(역 기록 섞기) → 바닷가 비교 → 더 보기(날씨 점수·역 × 달)
+// 2026-12-11 seungwoo/preview 고장 경향에서 요약 카드·역별 막대·달별/요일별을 가져와 밖으로 꺼냄
 import { useEffect, useState } from "react";
 import { api, apiPost, toast, dotDate } from "../shared.js";
 import { go, replaceView, AN_KEYS } from "../router.js";
@@ -56,20 +57,21 @@ const RrRow = ({ label, r, extra = null }) => <tr><td>{label}</td><td className=
 const WeekCell = ({ r }) => <td className="num small" title={tipOf(r)}>{xr(r.rr)}{r.verdict === "잦음" && <> <VChip v="잦음" /></>}</td>;
 const anTable = (head, body) => <div className="scroll"><table className="ptable antable"><thead><tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>{body}</tbody></table></div>;
 
+// 언제: 달별·요일별 막대와 계절은 늘 보이게(2026-12-11 seungwoo/preview "시기·환경별 고장"에서 가져옴), 날씨별 표·나머지는 더 보기
 function WhenPanels({ w, where }) {
   const months = w.by_month.map(m => ({ ...m, label: m.key + "월" }));
   const ss = (w.station_season || []).slice(0, 8);
   return (
     <div className="panel">
       <div className="headrow"><h3>언제 많이 고장 나나 — {where}</h3><span className="small muted">고장 {w.obs.toLocaleString()}건</span></div>
-      <h4 className="anh">① 달별 · 요일별</h4>
+      <h4 className="anh">달별 · 요일별</h4>
       <div className="an2"><BarsSvg items={months} label="달별 고장 비율" /><BarsSvg items={w.by_weekday} label="요일별 고장 비율" /></div>
       <p className="small muted">계절: {w.by_season.map((s, i) => <span key={s.key}>{i ? " · " : ""}{s.key} <b>{xr(s.ratio)}</b></span>)}</p>
-      <h4 className="anh">② 날씨별</h4>
-      {anTable(["이런 날", "그날", "판정", "그날~일주일 뒤"], [
-        ...w.daily_weather.map(d => <RrRow key={"d" + d.label} label={d.label} r={d.same_day} extra={<WeekCell r={d.week} />} />),
-        ...w.conditions.map(c => <RrRow key={"c" + c.label} label={`${c.label} (날의 ${Math.round(c.days_share * 100)}%)`} r={c.same_day} extra={<WeekCell r={c.week} />} />)])}
       <details className="more"><summary>더 보기</summary>
+        <h4 className="anh">날씨별</h4>
+        {anTable(["이런 날", "그날", "판정", "그날~일주일 뒤"], [
+          ...w.daily_weather.map(d => <RrRow key={"d" + d.label} label={d.label} r={d.same_day} extra={<WeekCell r={d.week} />} />),
+          ...w.conditions.map(c => <RrRow key={"c" + c.label} label={`${c.label} (날의 ${Math.round(c.days_share * 100)}%)`} r={c.same_day} extra={<WeekCell r={c.week} />} />)])}
         <h4 className="anh">주말·공휴일</h4>
         {anTable(["이런 날", "보통보다", "판정"], w.calendar.map(c => <RrRow key={c.label} label={c.label} r={c} />))}
         <h4 className="anh">평년보다 습했던(더웠던 …) 달</h4>
@@ -80,6 +82,67 @@ function WhenPanels({ w, where }) {
         </> : <p className="small muted">그 계절에만 많은 역: 없음</p>)}
       </details>
     </div>
+  );
+}
+
+// ---------- 결론 카드·역별 고장 막대(2026-12-11, seungwoo/preview 고장 경향에서 가져옴) ----------
+const okR = r => !!r && r.rr != null && isFinite(r.rr);
+// 환경 카드: 날씨 요인(그날, 아니면 일주일 뒤까지) 중 확실히 많은 것 1위 — 같은 역·같은 달의 다른 날과 비교
+function topWeather(w) {
+  const all = [
+    ...w.daily_weather.map(d => ({ label: d.label, day: d.same_day, week: d.week })),
+    ...w.conditions.map(c => ({ label: c.label, day: c.same_day, week: c.week })),
+  ].filter(f => okR(f.day));
+  const hits = all.map(f => f.day.verdict === "잦음" ? { ...f, r: f.day, tag: "" } : okR(f.week) && f.week.verdict === "잦음" ? { ...f, r: f.week, tag: "일주일 뒤" } : null).filter(Boolean);
+  return hits.sort((a, b) => b.r.rr - a.r.rr)[0] || null;
+}
+function Conclusions({ rank, w }) {
+  const many = rank.stations.filter(x => x.verdict === "잦음").slice(0, 3);
+  const seas = [...w.by_season].sort((a, b) => b.ratio - a.ratio);
+  const wx = topWeather(w);
+  const co = rank.coast && rank.coast.overall;
+  const coClear = co && (co.verdict === "잦음" || co.verdict === "드묾");
+  return (
+    <section className="scards four" aria-label="요약">
+      <div className="scard"><span className="lab">역</span><span className="big">{many.length ? many.map(x => x.station_name).join("·") : "두드러진 역 없음"}</span>
+        <span className="sub">{many.length ? many.map(x => xr(x.ratio)).join(" · ") : "모두 보통"}</span></div>
+      <div className="scard"><span className="lab">시기</span><span className="big">{seas[0].key} {xr(seas[0].ratio)}</span>
+        <span className="sub">가장 적음: {seas.at(-1).key} {xr(seas.at(-1).ratio)}</span></div>
+      <div className="scard"><span className="lab">날씨</span><span className="big" title={wx ? tipOf(wx.r) : ""}>{wx ? xr(wx.r.rr) : "뚜렷하지 않음"}</span>
+        <span className="sub">{wx ? wx.label + (wx.tag ? ` (${wx.tag})` : "") : "확실히 많은 날씨 없음"}</span></div>
+      <div className="scard"><span className="lab">바다·하천 인접</span><span className="big" title={co ? tipOf(co) : ""}>{!co ? "비교 못 함" : coClear ? xr(co.rr) : "차이 없음"}</span>
+        <span className="sub">{co ? `인접 ${rank.coast.coastal.length}곳 vs 아닌 ${rank.coast.inland.length}곳 · ${xr(co.rr)}` : "역 구분 부족"}</span></div>
+    </section>
+  );
+}
+// 역별 고장: 노선 순서, 가운데 선 = 보통, 위 = 많음(빨강)·아래 = 적음(초록). 로그 눈금, 확실한 역만 진하게, 세로 선 = 범위. 막대 클릭 = 그 역
+function StationCols({ stations, selSt, lim, view }) {
+  const list = [...stations].sort((a, b) => a.station_id - b.station_id);
+  const W = 1100, H = 330, L = 52, R = 8, T = 24, B = 80, ph = H - T - B, n = list.length, bw = (W - L - R) / n, mid = T + ph / 2;
+  const LL = Math.log(Math.max(lim, 1.01));
+  const y = v => v == null || !isFinite(v) || v <= 0 ? mid : mid - Math.max(-1, Math.min(1, Math.log(v) / LL)) * ph / 2;
+  const pl = v => (v >= 1 ? "+" : "−") + Math.round(Math.abs(v - 1) * 100) + "%";
+  return (
+    <div className="lc locscroll"><svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="역별 고장 — 노선 순서, 보통 역 대비">
+      <line x1={L} x2={W - R} y1={mid} y2={mid} stroke="var(--muted)" strokeWidth="1.5" />
+      <text className="ax" x={L - 6} y={mid + 4} textAnchor="end">보통</text>
+      <text className="ax" x={L - 6} y={T + 8} textAnchor="end">{pl(lim)}</text>
+      <text className="ax" x={L - 6} y={T + ph} textAnchor="end">{pl(1 / lim)}</text>
+      <text className="ax" x={L + 2} y={T - 8}>▲ 많음</text><text className="ax" x={L + 2} y={T + ph + 14}>▼ 적음</text>
+      {list.map((s, i) => {
+        const cx = L + bw * (i + 0.5), w = Math.min(34, bw * 0.72), r = s.ratio, yr = y(r);
+        const sure = s.verdict === "잦음" || s.verdict === "드묾", col = r >= 1 ? "var(--red)" : "var(--green)", sel = s.station_id === selSt;
+        const label = `${s.station_name} 보통 역보다 ${xr(r)} · ${(VERDICT[s.verdict] || [s.verdict])[0]} · ${tipOf(s)}`;
+        return <g key={s.station_id}>
+          {sel && <rect x={L + bw * i} y={T} width={bw} height={ph} fill="var(--accent-soft)" />}
+          {r != null && <rect x={cx - w / 2} y={Math.min(yr, mid)} width={w} height={Math.max(1, Math.abs(yr - mid))} rx="2" fill={col} opacity={sure ? 0.9 : 0.4} />}
+          {s.lo != null && s.hi != null && <line x1={cx} x2={cx} y1={y(s.hi)} y2={y(s.lo)} stroke="var(--ink)" strokeWidth="1" opacity=".3" />}
+          <text className="ax" x={cx} y={r >= 1 ? yr - 6 : yr + 15} textAnchor="middle" style={sure ? { fontWeight: 700, fill: "var(--ink)" } : undefined}>{xr(r)}</text>
+          <text className="lab" transform={`translate(${cx + 5},${T + ph + 26}) rotate(-45)`} textAnchor="end" style={{ fontSize: 13, ...(sel ? { fontWeight: 700 } : {}) }}>{s.station_name}</text>
+          <rect className="hit" x={L + bw * i} y={T - 4} width={bw} height={ph + 8} tabIndex={0} role="button" aria-label={label} {...keyClick(() => pickSt(view, s.station_id))}><title>{label}</title></rect>
+        </g>;
+      })}
+    </svg></div>
   );
 }
 
@@ -402,7 +465,7 @@ export default function AnalysisView({ view, nonce }) {
       go(v);
     };
     const sel = (k, label, all, opts) => <select aria-label={label} value={view[k] || ""} onChange={e => setF(k, e.target.value)}><option value="">{all}</option>{opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>;
-    const maxR = Math.max(2, ...rank.stations.map(s => s.hi || 0));
+    const maxR = Math.max(1.25, ...rank.stations.map(s => Math.max(s.hi || 0, s.lo > 0 ? 1 / s.lo : 0)));  // 역별 고장 막대 양 끝
     return (
       <section className="view" id="analysis">
         <div><h2 style={{ margin: 0 }}>날씨·고장</h2>
@@ -414,24 +477,28 @@ export default function AnalysisView({ view, nonce }) {
           {sel("months", "달", "모든 달", Array.from({ length: 12 }, (_, i) => [String(i + 1), (i + 1) + "월"]))}
           <button type="button" className="btn ghost" disabled={!AN_KEYS.some(k => view[k])} title="종류·부품·계절·달을 모두 처음(전체)으로" onClick={() => go({ name: "analysis", ast: view.ast })}>초기화</button>
         </div>
+        {w && <Conclusions rank={rank} w={w} />}
         <LocPanel loc={loc} wkey={wx} selSt={st} view={view} />
-        <PwPanel key={nonce} pw={pw} view={view} />
-        {sd && <StationPanel sd={{ ...sd, view }} />}
-        {!st && <CoastPanel c={rank.coast} />}
-        <details className="more panel an-rest"><summary><b>더 보기</b> </summary>
-          <AnParts key={nonce} view={view} />
-          <div className="panel">
-            <div className="headrow"><h3>어느 역이 많이 고장 나나</h3><span className="small muted">클릭 = 역 상세</span></div>
+        <div className="panel">
+          <div className="headrow"><h3>역별 고장</h3><span className="small muted">보통 역 대비 · 진한 막대 = 확실 · 클릭 = 역 상세</span></div>
+          <StationCols stations={rank.stations} selSt={st} lim={maxR} view={view} />
+          <details className="more"><summary className="small">표로 보기</summary>
             {anTable(["순위", "역", "보통 역보다", <span className="small muted">점선 = 보통</span>, "판정"], rank.stations.map((s, i) => (
               <tr key={s.station_id} className="prow" tabIndex={0} aria-selected={s.station_id === st} {...keyClick(() => pickSt(view, s.station_id))}>
-                <td className="num">{i + 1}</td><td><b>{s.station_name}</b></td><td className="num" title={tipOf(s)}><b>{xr(s.ratio)}</b></td><td><RatioBar r={s.ratio} lo={s.lo} hi={s.hi} max={maxR} /></td><td><VChip v={s.verdict} /></td></tr>)))}
+                <td className="num">{i + 1}</td><td><b>{s.station_name}</b></td><td className="num" title={tipOf(s)}><b>{xr(s.ratio)}</b></td><td><RatioBar r={s.ratio} lo={s.lo} hi={s.hi} max={Math.max(2, ...rank.stations.map(x => x.hi || 0))} /></td><td><VChip v={s.verdict} /></td></tr>)))}
             <details className="more"><summary className="small">역의 날씨 점수로 설명하면(자세히)</summary>
               <p className="small muted">관측소 {rank.weather_points}곳</p>
               {anTable(["날씨", "보통 역보다", "판정"], rank.explain.map((e, i) => <tr key={i}><td>{e.label}{e.kind !== "env" && <> <span className="small muted">(높은 역: {(e.top || []).join("·")})</span></>}</td>
                 <td className="num" title={tipOf(e)}><b>{xr(e.rr)}</b></td><td><VChip v={e.verdict} /></td></tr>))}
             </details>
-          </div>
-          {w && <WhenPanels w={w} where="노선 전체" />}
+          </details>
+        </div>
+        {w && <WhenPanels w={w} where="노선 전체" />}
+        <PwPanel key={nonce} pw={pw} view={view} />
+        {sd && <StationPanel sd={{ ...sd, view }} />}
+        {!st && <CoastPanel c={rank.coast} />}
+        <details className="more panel an-rest"><summary><b>더 보기</b> </summary>
+          <AnParts key={nonce} view={view} />
           {w && <div className="panel"><div className="headrow"><h3>역 × 달</h3><span className="small muted">빨강 = 많음 · 파랑 = 적음</span></div>
             <div className="scroll"><table className="hgrid heat"><tbody><tr><th>역</th>{Array.from({ length: 12 }, (_, i) => <th key={i}>{i + 1}월</th>)}</tr>
               {(w.heatmap || []).map(r => <tr key={r.station_id}><td><button type="button" className="linkbtn" style={{ padding: 0 }} onClick={() => pickSt(view, r.station_id)}>{r.station_name}</button></td>{r.months.map((c, i) => <HeatCell key={i} r={c.ratio} />)}</tr>)}</tbody></table></div></div>}

@@ -7,7 +7,6 @@ import { catalog, dotDate, loadCatalog } from "./shared.js";
 import { useRoute, go, startRouter } from "./router.js";
 import { startLinkPolling } from "./link.js";
 import { ErrorPanel, Loading } from "./ui.jsx";
-import HomeView, { WorkView } from "./views/HomeView.jsx";
 import RouteView from "./views/RouteView.jsx";
 import StationView from "./views/StationView.jsx";
 import PlanView from "./views/PlanView.jsx";
@@ -16,15 +15,15 @@ import ModelView from "./views/ModelView.jsx";
 import RecordsView from "./records/RecordsView.jsx";
 
 // 머리 영역(탭·뒤로·밝기·연동 알림)과 화면 틀. 화면은 주소(router.js)를 따라 고른다
+// 첫 화면은 역별 현황(2026-12-11 이번 달 점검 탭 뺌 — 정비기록 기간·노선 상태·점검표는 역별 현황 위로)
 const TABS = [
-  ["home", "이번 달 점검", { name: "home" }],
   ["route", "역별 현황", { name: "route" }],
   ["plan", "내년 부품 수량", { name: "plan" }],
   ["analysis", "날씨·고장", { name: "analysis" }],
   ["records", "정비기록", { name: "records" }],
 ];
-const TAB_OF = { home: "home", work: "home", route: "route", station: "route", part: "route", plan: "plan", records: "records", analysis: "analysis", model: "ai" };
-const VIEWS = { home: HomeView, work: WorkView, route: RouteView, station: StationView, plan: PlanView, analysis: AnalysisView, model: ModelView, records: RecordsView };
+const TAB_OF = { route: "route", station: "route", part: "route", plan: "plan", records: "records", analysis: "analysis", model: "ai" };
+const VIEWS = { route: RouteView, station: StationView, plan: PlanView, analysis: AnalysisView, model: ModelView, records: RecordsView };
 
 export default function App() {
   const { view, nonce, ready } = useRoute();
@@ -37,7 +36,7 @@ export default function App() {
   }, [tries]);
   useEffect(() => { startLinkPolling(); }, []);  // 연동 파일 알림: 10초마다, 탭으로 돌아올 때도(link.js)
   const tab = TAB_OF[view.name];
-  const View = VIEWS[view.name] || HomeView;
+  const View = VIEWS[view.name] || RouteView;
   // 역은 역마다 새로 그린다(다른 역의 펼친 목록·거르기가 남지 않게)
   const key = view.name === "station" ? "station-" + view.st : view.name;
   return (

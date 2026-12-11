@@ -2,7 +2,7 @@
 // view = { name, ...화면마다의 값 }, nonce = 데이터를 다시 받을 때마다 하나씩 늘어난다(화면은 nonce가 바뀌면 다시 받는다).
 // go()는 새 주소를 쌓고 다시 받는다. replaceView()·pushView()는 이미 받은 데이터로 보이는 것만 바꾼다(거르기·문 고르기 등).
 import { useSyncExternalStore } from "react";
-import { api, catalog, STATE } from "./shared.js";
+import { api, catalog } from "./shared.js";
 
 export const AN_KEYS = ["group", "code", "months", "season"];  // 날씨·고장 거르기(요일·공휴일은 2026-11-30에 뺌)
 
@@ -26,10 +26,6 @@ export function encodeView(v) {
       if (v.bmode && v.bmode !== "year") q.set("m", v.bmode);
       if (v.byear) q.set("y", v.byear);
       break;
-    case "route":
-      path = "/route";
-      if (v.grid) q.set("v", "grid");
-      break;
     case "records":
       path = "/records";
       if (v.rst) q.set("st", v.rst);
@@ -51,18 +47,9 @@ export function encodeView(v) {
       if (v.ast) q.set("st", v.ast);
       if (v.apart) q.set("part", v.apart);
       break;
-    case "work":
-      path = "/work";
-      if (v.h) q.set("h", v.h);
-      if (v.fst) q.set("st", v.fst);
-      if (v.fpart) q.set("part", v.fpart);
-      break;
     default:
-      path = "/home";
-      if (v.hv) q.set("v", v.hv);
-      if (v.hs) q.set("s", v.hs);
-      if (v.hst) q.set("st", v.hst);
-      if (v.hpart) q.set("part", v.hpart);
+      path = "/route";
+      if (v.grid) q.set("v", "grid");
   }
   if (v.open) q.set("open", v.open);
   const qs = q.toString();
@@ -70,26 +57,11 @@ export function encodeView(v) {
 }
 
 function decodeBase() {
-  const h = location.hash.slice(1) || "/home";
+  const h = location.hash.slice(1) || "/route";
   const [path, qs] = h.split("?");
   const q = new URLSearchParams(qs || "");
-  const parts = path.split("/").filter(Boolean);  // 없앤 화면(주기 근거 #/lab/…, #/sample)의 예전 주소는 첫 화면으로 간다
+  const parts = path.split("/").filter(Boolean);  // 없앤 화면(주기 근거 #/lab/…, #/sample, 이번 달 점검 #/home·#/work)의 예전 주소는 첫 화면(역별 현황)으로 간다
   switch (parts[0]) {
-    case "home": {
-      const v = { name: "home" };
-      if (q.get("v") === "list") v.hv = "list";
-      if (STATE[q.get("s")]) v.hs = q.get("s");
-      if (q.get("st")) v.hst = Number(q.get("st"));
-      if (q.get("part")) v.hpart = q.get("part");
-      return v;
-    }
-    case "work": {
-      const v = { name: "work" };
-      if (q.get("h")) v.h = Number(q.get("h"));
-      if (q.get("st")) v.fst = Number(q.get("st"));
-      if (q.get("part")) v.fpart = q.get("part");
-      return v;
-    }
     case "route":
       return q.get("v") === "grid" ? { name: "route", grid: true } : { name: "route" };
     case "records": {
@@ -135,7 +107,7 @@ function decodeBase() {
     case "volume":  // 예전 주소(#/volume = 분기별 표, span=12m·3y·5y·budget)도 여기로
       return { name: "plan", tscope: q.get("t") || q.get("scope") || undefined, trow: q.get("r") || undefined, bmode: q.get("m") || undefined, byear: Number(q.get("y")) || undefined };
   }
-  return { name: "home" };
+  return { name: "route" };
 }
 function decodeHash() {
   const v = decodeBase();
@@ -146,7 +118,7 @@ function decodeHash() {
 const baseKey = v => encodeView({ ...v, open: undefined });
 
 // ---------- 지금 화면(구독) ----------
-let state = { view: { name: "home" }, nonce: 0, ready: false };
+let state = { view: { name: "route" }, nonce: 0, ready: false };
 const subs = new Set();
 function setState(view, refetch) {
   state = { view, nonce: state.nonce + (refetch ? 1 : 0), ready: true };
@@ -163,7 +135,7 @@ async function resolve(v) {
     const nv = { name: "station", st: pp.part.station_id, ...(pp.part.door_id ? { door: pp.part.door_id } : {}), open: v.partId };
     history.replaceState(null, "", encodeView(nv));
     return nv;
-  } catch (e) { return { name: "home" }; }
+  } catch (e) { return { name: "route" }; }
 }
 
 let drawerPushed = false;  // 부품 패널을 열며 주소를 하나 쌓았으면 닫을 때 뒤로 가기로 닫는다
