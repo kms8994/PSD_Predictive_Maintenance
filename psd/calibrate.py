@@ -49,6 +49,7 @@ v2(2026-11-16, 데이터셋_v2_설계.md 4장)에서 바꾼 것 — 숨은 정�
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from datetime import date
 
@@ -181,18 +182,22 @@ def _fit_arrays(F: np.ndarray, gi: np.ndarray, v: np.ndarray, x: np.ndarray, fai
     sl = slice(None, None, 2) if coarse else slice(None)
     SG, BG, TG = SHAPE_GRID[sl], BIAS_GRID[sl], TAU_GRID[sl]
     K, J, L = len(SG), len(BG), len(TG)
-    B = SG[:, None, None, None]  # (K, 1, 1, 1)
-    gam = np.array([math.gamma(1 + 1 / b) for b in SG])[:, None, None, None]
+    # 2026-12-11: 큰 (K, J, L, G) 배열은 b와 log b 두 개만 만든다(예전엔 거듭제곱·로그를 큰 배열로 여러 번 해서
+    # 처음 화면이 10초쯤 걸렸다). 식은 같고, 역(G)으로 더하는 부분을 작은 배열에서 먼저 더한다
+    gam = np.array([math.gamma(1 + 1 / b) for b in SG])  # (K,)
     S = np.stack([np.bincount(gi, weights=end ** b - v ** b, minlength=G) for b in SG]) if len(gi) else np.zeros((K, G))
-    S = S[:, None, None, :]  # (K, 1, 1, G)
     # 사전값의 무게 a0: 역 사이 평균 수명의 흩어짐 τ(log 표준편차)에 맞춘다 — Gamma(a0)의 log 분산 ≈ 1/a0이고
     # log 평균 수명 = −log λ / β라서 a0 ≈ 1/(βτ)² + 0.5. β가 작을수록(우연 고장) 같은 τ에 더 무거운 사전값이 된다
-    a0 = 1 / (B * TG[None, None, :, None]) ** 2 + 0.5  # (K, 1, L, 1)
-    b0 = a0 * (F[None, None, None, :] * BG[None, :, None, None] / gam) ** B  # (K, J, L, G): 사전 평균 수명 = 공식 × κ
-    a = a0 + n[None, None, None, :]
-    b = b0 + S
-    log_m = n * np.log(B) + (B - 1) * T + a0 * np.log(b0) - gammaln(a0) + gammaln(a) - a * np.log(b)
-    log_post = (log_m.sum(axis=3) + _shape_log_prior()[sl][:, None, None] + _bias_log_prior(bias_sigma)[sl][None, :, None]
+    a0 = 1 / (SG[:, None] * TG[None, :]) ** 2 + 0.5  # (K, L)
+    # log b0 = log a0 + β·log(공식 × κ / Γ(1+1/β)): 사전 평균 수명 = 공식 × κ
+    log_c = SG[:, None, None] * (np.log(F)[None, None, :] + np.log(BG)[None, :, None] - np.log(gam)[:, None, None])  # (K, J, G)
+    a = a0[:, :, None] + n[None, None, :]  # (K, L, G)
+    b = a0[:, None, :, None] * np.exp(log_c)[:, :, None, :] + S[:, None, None, :]  # (K, J, L, G) = b0 + S
+    log_b = np.log(b)
+    sum_log_b0 = G * np.log(a0)[:, None, :] + log_c.sum(axis=2)[:, :, None]  # (K, J, L): Σ_역 log b0
+    log_m = ((np.log(SG) * n.sum() + (SG - 1) * T.sum())[:, None, None] + a0[:, None, :] * sum_log_b0
+             - G * gammaln(a0)[:, None, :] + gammaln(a).sum(axis=2)[:, None, :] - np.einsum("klg,kjlg->kjl", a, log_b))
+    log_post = (log_m + _shape_log_prior()[sl][:, None, None] + _bias_log_prior(bias_sigma)[sl][None, :, None]
                 + _tau_log_prior()[sl][None, None, :])  # (K, J, L)
     top = log_post.max()
     if evidence_only:
@@ -201,21 +206,23 @@ def _fit_arrays(F: np.ndarray, gi: np.ndarray, v: np.ndarray, x: np.ndarray, fai
     w /= w.sum()
 
     # 점 추정은 사후분포로 평균한 log(평균 수명)의 지수 — 기록이 없으면 κ 사전분포가 log 대칭이라 정확히 F
-    point = np.exp((w[..., None] * np.log(gam * (b / a) ** (1 / B))).sum(axis=(0, 1, 2)))
+    # log(Γ(1+1/β) · (b/a)^(1/β)) = log Γ + (log b − log a)/β 를 사후 가중으로 더한다
+    w_b = w / SG[:, None, None]
+    point = np.exp((w.sum(axis=(1, 2)) * np.log(gam)).sum() + np.tensordot(w_b, log_b, axes=3)
+                   - np.tensordot(w_b.sum(axis=1), np.log(a), axes=2))
     shape_mean = float((w.sum(axis=(1, 2)) * SG).sum())
     bias_mean = float(np.exp((w.sum(axis=(0, 2)) * np.log(BG)).sum()))
     tau_mean = float(np.exp((w.sum(axis=(0, 1)) * np.log(TG)).sum()))
-    prior_weight = float((w * a0[:, :, :, 0]).sum())
+    prior_weight = float((w * a0[:, None, :]).sum())
     rng = np.random.default_rng(seed)
     flat = rng.choice(K * J * L, size=N_DRAWS, p=w.ravel())
     k, j, ll = flat // (J * L), (flat // L) % J, flat % L
     q = ((1 - RANGE_PROB) / 2, (1 + RANGE_PROB) / 2)
     shape_lo, shape_hi = (float(s) for s in np.quantile(SG[k], q))
-    a_full = np.broadcast_to(a, b.shape)
     out = []
     for g in range(G):
-        lam = rng.gamma(a_full[k, j, ll, g], 1 / b[k, j, ll, g])
-        life = gam[k, 0, 0, 0] * lam ** (-1 / SG[k])
+        lam = rng.gamma(a[k, ll, g], 1 / b[k, j, ll, g])
+        life = gam[k] * lam ** (-1 / SG[k])
         lo, hi = np.quantile(life, q)
         raw = float(point[g])
         mine = gi == g
@@ -375,6 +382,7 @@ def _weather_version(session: Session) -> tuple:
 
 
 _cache: dict = {}  # {"key": 데이터 버전, "map": 전체 역 결과} — 마지막 한 벌만 둔다
+_cache_lock = threading.RLock()  # 첫 화면 API 여럿과 서버 시작 때 미리 계산이 한꺼번에 와도 한 번만 계산(2026-12-11)
 
 
 DEFAULT_RULE = {"high_prob": 0.25, "mid_prob": 0.10, "manual_years": None}
@@ -450,9 +458,10 @@ def calibration_map(session: Session, today: date | None = None, station_id: int
     today = today or date.today()
     if use_cache:
         key = data_version(session, today)
-        if _cache.get("key") != key:
-            _cache.update(key=key, map=_compute(session, today))
-        full = _cache["map"]
+        with _cache_lock:
+            if _cache.get("key") != key:
+                _cache.update(key=key, map=_compute(session, today))
+            full = _cache["map"]
     else:
         full = _compute(session, today)
     return full if station_id is None else {k: v for k, v in full.items() if k[0] == station_id}

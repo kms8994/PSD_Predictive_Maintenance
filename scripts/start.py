@@ -31,6 +31,15 @@ def say(msg: str) -> None:
 
 def our_server(port: int) -> bool | None:
     """그 포트에 이 프로그램이 켜져 있으면 True, 다른 게 있으면 False, 아무것도 없으면 None."""
+    import socket
+
+    # 빈 포트면 바로 None — Windows는 빈 포트에 접속해 보면 거절까지 2~3초 걸려서, 먼저 묶어 본다(2026-12-11)
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return None
+        except OSError:
+            pass
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/today", timeout=2) as r:
             return "today" in json.loads(r.read().decode("utf-8"))
@@ -80,12 +89,15 @@ def prepare(demo: bool) -> None:
     say("준비 끝.")
 
 
-def open_when_ready(url: str, port: int) -> None:
-    for _ in range(240):
-        if our_server(port):
+def open_when_ready(server, url: str) -> None:
+    """서버가 뜨는 순간 브라우저를 연다(서버 시작을 기다리며 포트를 두드리지 않는다)."""
+    for _ in range(1200):
+        if server.started:
             webbrowser.open(url)
             return
-        time.sleep(0.5)
+        if server.should_exit:
+            return
+        time.sleep(0.1)
     say("[알림] 서버가 2분 안에 뜨지 않았습니다. 이 창의 메시지를 확인하세요.")
 
 
@@ -123,9 +135,15 @@ def main() -> None:
 
     say(f"\n켜는 중... 브라우저가 열리면 {url} 에서 씁니다.")
     say("끄려면 이 창을 닫거나 Ctrl+C.\n")
+    server = uvicorn.Server(uvicorn.Config("psd.api:app", host="127.0.0.1", port=port, log_level="warning"))
     if not a.no_browser:
-        threading.Thread(target=open_when_ready, args=(url, port), daemon=True).start()
-    uvicorn.run("psd.api:app", host="127.0.0.1", port=port, log_level="warning")
+        threading.Thread(target=open_when_ready, args=(server, url), daemon=True).start()
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    if not server.started:  # 포트를 못 잡았거나 시작 중 오류 — 창이 바로 닫히지 않게(bat의 pause)
+        raise SystemExit("\n[오류] 서버를 켜지 못했습니다. 위 메시지를 확인하세요.")
 
 
 if __name__ == "__main__":

@@ -143,6 +143,17 @@ def clean_pycache() -> None:
         (PROG / "data" / "private" / f).unlink(missing_ok=True)
 
 
+def precompile() -> None:
+    """.pyc를 미리 만들어 넣는다 — 없으면 코레일 PC에서 처음 켤 때 import만 40초쯤 걸렸다(2026-12-11).
+    checked-hash라 압축을 풀며 파일 시각이 바뀌어도 그대로 쓰고, 원본이 바뀌면 다시 만든다. -f: pip이 만든 시각 방식 .pyc도 바꾼다."""
+    say("미리 컴파일(.pyc)")
+    r = subprocess.run([str(PY / "python.exe"), "-m", "compileall", "-q", "-f", "-j", "0", "--invalidation-mode", "checked-hash",
+                        str(PY / "Lib"), str(PROG / "psd"), str(PROG / "scripts")], cwd=PROG,
+                       env={**os.environ, "PYTHONHOME": "", "PYTHONPATH": ""}, stdout=subprocess.DEVNULL)
+    if r.returncode:  # 패키지 안 일부러 깨진 예시 파일 등은 못 만들어도 된다 — 그 파일만 처음 import 때 다시 시도
+        say("  (일부 파일은 컴파일 못 함 — 실행에는 상관없음)")
+
+
 def make_zip() -> Path:
     z = OUT.parent / f"{NAME}.zip"
     z.unlink(missing_ok=True)
@@ -162,6 +173,7 @@ def main() -> None:
     copy_app()
     build_demo_db()
     clean_pycache()
+    precompile()
     write_launchers()
     z = make_zip()
     size = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())
