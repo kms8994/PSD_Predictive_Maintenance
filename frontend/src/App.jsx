@@ -4,7 +4,7 @@ import LinkBar from "./LinkBar.jsx";
 import Drawer from "./Drawer.jsx";
 import Tip from "./Tip.jsx";
 import { catalog, dotDate, loadCatalog } from "./shared.js";
-import { useRoute, go, startRouter } from "./router.js";
+import { useRoute, go, goBack, atHome, startRouter } from "./router.js";
 import { startLinkPolling } from "./link.js";
 import { ErrorPanel, Loading } from "./ui.jsx";
 import RouteView from "./views/RouteView.jsx";
@@ -45,7 +45,8 @@ export default function App() {
       <header className="top">
         <div className="top-inner">
           {/* 날짜 옆의 ‹ ›가 날짜를 바꾸는 버튼처럼 보여(2026-11-30) 왼쪽 끝 "← 뒤로" 하나로. 앞으로 가기는 브라우저 버튼으로 */}
-          <button className="navbtn backbtn" aria-label="이전 화면으로" title="이전 화면으로" onClick={() => history.back()}>← 뒤로</button>
+          {/* 2026-12-19: 첫 화면에선 갈 곳이 없어 숨기고, 주소로 바로 들어왔으면 첫 화면으로 */}
+          <button className="navbtn backbtn" aria-label="이전 화면으로" title="이전 화면으로" onClick={goBack} style={ready && atHome() ? { visibility: "hidden" } : undefined}>← 뒤로</button>
           <span className="badge" aria-hidden="true">동해</span><h1>스크린도어 교체 관리</h1>
           <span className="asof" title={catalog.taxonomy === "sample" ? "코레일 장애 분류표 파일이 없어 예시 부품으로 보여 줍니다" : undefined}>{catalog.today ? dotDate(catalog.today) + " 기준" + (catalog.taxonomy === "sample" ? " · 예시 부품" : "") : ""}</span>
           <nav className="tabs" role="tablist">

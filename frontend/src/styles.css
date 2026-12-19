@@ -324,6 +324,7 @@ button.scard:hover { border-color: var(--accent); }
 .scroll::-webkit-scrollbar-thumb:hover, .strip-wrap::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 table { border-collapse: collapse; font-size: 0.88rem; width: 100%; }
 th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td.wrap { white-space: normal; min-width: 320px; }  /* 긴 설명 칸은 줄바꿈(가로 스크롤 대신, 2026-12-19) */
 th { font-weight: 600; color: var(--muted); font-size: 0.8rem; }
 
 .list { display: flex; flex-direction: column; }
@@ -344,6 +345,15 @@ th { font-weight: 600; color: var(--muted); font-size: 0.8rem; }
 
 .btn { appearance: none; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 700; padding: 9px 16px; border-radius: 3px; cursor: pointer; align-self: flex-start; }
 .btn.ghost { background: none; color: var(--accent); }
+/* 2026-12-19 버튼 정리: 누를 수 있는 것은 올리면 바뀌고, 못 누르는 것은 흐리게(전에는 꺼진 버튼도 똑같아 보였다) */
+.btn:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.ghost:hover:not(:disabled) { background: var(--accent-soft); filter: none; }
+.btn.sm { padding: 5px 12px; font-size: 0.85rem; }
+.btn:disabled, .segbtn:disabled, .linkbtn:disabled, .navbtn:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+.linkbtn:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+a.btn { display: inline-block; text-decoration: none; }
+input[type="text"], input[type="number"], input:not([type]), textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--ink); box-sizing: border-box; }
+input[type="text"]:disabled, input[type="number"]:disabled, select:disabled, textarea:disabled { opacity: .55; cursor: not-allowed; }
 .form { display: flex; flex-direction: column; gap: 14px; }
 input[type="date"], input[type="search"], select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--ink); max-width: 260px; }
 .stfilter-wrap { position: relative; }
@@ -402,7 +412,7 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
   background-attachment: local, local, scroll, scroll;
   scrollbar-color: var(--muted) transparent;
 }
-.strip { display: flex; gap: 10px; min-width: max-content; }
+.strip { display: flex; flex-wrap: wrap; gap: 10px; }  /* 2026-12-19: 좁으면 줄바꿈 — 4호차가 가로 스크롤 뒤에 숨었다 */
 .car { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); }
 .carlabel { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-align: center; letter-spacing: 0.04em; }
 .cardoors { display: flex; gap: 4px; }
@@ -585,8 +595,10 @@ ol.src { margin: 0; padding-left: 20px; font-size: 0.85rem; display: flex; flex-
 .stsvg .tie { stroke: var(--muted); stroke-width: 2; opacity: 0.5; }
 .stsvg .due { fill: var(--muted); font-size: 10px; font-family: var(--font-body); }
 .doorparts { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.ptable .prow { cursor: pointer; }
-.ptable .prow:hover, .ptable .prow:focus-visible { background: var(--accent-soft); outline: none; }
+tr[data-go] { cursor: pointer; }
+tr[data-go]:hover, tr[data-go]:focus-visible { background: var(--accent-soft); outline: none; }
+tr[data-go] td:last-child::after { content: "›"; float: right; margin-left: 10px; color: var(--muted); font-weight: 700; }  /* 누르면 상세가 열린다는 표시(2026-12-19) */
+.hgrid tr[data-go] td:last-child::after { content: none; }
 /* 부품별 상태 표의 "문 목록": 그 부품이 위험·주의 등인 문을 상태·예정일별로 펼쳐 보이고 작업 지시서용으로 복사 */
 .ptable .plist > td { background: var(--surface-2); padding: 10px 12px; }
 .dgroup { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; padding: 4px 0; }

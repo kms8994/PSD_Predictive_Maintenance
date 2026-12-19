@@ -4,20 +4,22 @@ import { useState } from "react";
 import { api, catalog, dotDate, pct, openPlan, STATE } from "../shared.js";
 import { Loaded, useLoad, goBtn, goRow } from "../ui.jsx";
 import TrainOffer from "../TrainOffer.jsx";
+import { useLink } from "../link.js";
 
 const STALE_DAYS = 45;  // 마지막 기록이 이보다 오래되면 "새 기록 반영 필요"(한 달에 한 번 반영 기준)
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
 
 function Fresh({ h }) {
   const d = h.data, b = d.last_batch;
-  const link = <button className="linkbtn" style={{ padding: 0, whiteSpace: "nowrap" }} {...goBtn({ name: "records" })}>정비기록 올리기 ›</button>;
+  const linked = !!(useLink() || {}).path;  // 엑셀을 연동했으면 올리기 칸이 없다 — "올리기" 대신 정비기록 탭으로(2026-12-19)
+  const link = <button className="linkbtn" style={{ padding: 0, whiteSpace: "nowrap" }} {...goBtn({ name: "records" })}>{linked ? "정비기록 보기 ›" : "정비기록 올리기 ›"}</button>;
   if (!d.records) return <div className="fresh stale"><span><b>정비기록이 아직 없습니다</b> — 기록을 올려야 고장 가능성을 계산합니다.</span>{link}</div>;
   const gap = daysBetween(d.to, h.today), stale = gap > STALE_DAYS;
   // 2026-12-18 처음 보는 담당자용으로 줄임: "마지막 반영·화면에서 올림"은 정비기록 탭 업로드 이력에 있다
   return (
     <div className={"fresh" + (stale ? " stale" : "")} title={b ? `마지막으로 올린 날 ${dotDate(b.uploaded_at.slice(0, 10))}` : undefined}>
       <span>정비기록 <b>{d.records.toLocaleString()}건</b>으로 계산 중 <span className="muted">({dotDate(d.from)} ~ {dotDate(d.to)})</span>
-        {stale && <><br /><span className="stale-note">가장 최근 기록이 <b>{gap}일 전</b> 것입니다 — 새 정비기록을 올려 주세요</span></>}</span>
+        {stale && <><br /><span className="stale-note">가장 최근 기록이 <b>{gap}일 전</b> 것입니다 — {linked ? "연동 엑셀에 새 기록을 적어 주세요" : "새 정비기록을 올려 주세요"}</span></>}</span>
       {link}
     </div>
   );

@@ -14,7 +14,7 @@ export function RecTable({ records }) {
           <td><button className="linkbtn" style={{ padding: 0 }} onClick={() => go({ name: "station", st: r.station_id })}>{r.station_name}</button></td>
           <td>{r.location}</td><td>{r.parts.join(", ")}</td>
           <td><span className="pill s-check">{catalog.reasons[r.reason] || r.reason}</span></td>
-          <td><ActText r={r} /></td><td className="muted">{r.created_by || "-"}</td>
+          <td className="wrap"><ActText r={r} /></td><td className="muted">{r.created_by || "-"}</td>
         </tr>
       ))}
     </tbody></table></div>

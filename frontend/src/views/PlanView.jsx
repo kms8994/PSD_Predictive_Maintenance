@@ -286,7 +286,7 @@ export default function PlanView({ view, nonce }) {
           <div className="headrow"><div><h3 style={{ margin: 0 }}>{title}</h3><span className="small muted">막대 = 쓴 부품 수 · 빗금은 예상 · 막대를 누르면 부품별</span></div>
             <div className="filters"><div className="seg" role="group" aria-label="보기">{modes.map(([k, l]) =>
               <button key={k} type="button" className="segbtn" aria-pressed={k === mode} onClick={() => set("bmode", k)}>{l}</button>)}</div></div></div>
-          <YearPick years={years} year={year} label={mode === "year" ? "이 해까지 최근 " + YEAR_SPAN + "년" : "연도"} tag={ytag} pick={y => set("byear", y)} />
+          <YearPick years={years} year={year} label={mode === "year" ? "마지막 해" : "연도"} tag={ytag} pick={y => set("byear", y)} />
           <div className="ulegend small"><span><i className="sw v1"></i>업체 1</span><span><i className="sw v2"></i>업체 2</span><span><i className="sw v1 est"></i><i className="sw v2 est"></i>빗금 = 아직 안 온 기간의 예상</span></div>
           <UsageChart key={mode + year} bars={bars} mode={mode} vendors={u.vendors} />
           {note && <p className="small muted" style={{ margin: 0 }}>{note}</p>}

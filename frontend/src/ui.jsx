@@ -84,13 +84,13 @@ export function MiniBar({ c }) {
 // 보고서 내려받기: 범위(전체 역·역 하나)와 형식(엑셀·PDF). fixedSt가 있으면 그 역 보고서만
 const reportUrl = (st, fmt) => fmt === "pdf" ? (st ? `/api/stations/${st}/report.pdf` : "/api/report.pdf") : "/api/report" + (st ? "?station_id=" + st : "");
 export function ReportBox({ stations = [], fixedSt }) {
+  // 2026-12-19: 형식 고르기 + "내려받기" 두 단계였던 것을 형식별 버튼 하나씩으로(누르면 바로 받는다)
   const [st, setSt] = useState(fixedSt || "");
-  const [fmt, setFmt] = useState("xlsx");
   return (
     <div className="repbox filters">
       {!fixedSt && <select className="rep-st" aria-label="보고서 범위" value={st} onChange={e => setSt(e.target.value)}><option value="">전체 역</option>{stations.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
-      <div className="seg" role="group" aria-label="파일 형식">{[["xlsx", "엑셀"], ["pdf", "PDF"]].map(([f, l]) => <button key={f} type="button" className="segbtn rep-fmt" aria-pressed={fmt === f} onClick={() => setFmt(f)}>{l}</button>)}</div>
-      <a className="btn ghost rep-link" href={reportUrl(st, fmt)} download style={{ textDecoration: "none" }}>내려받기</a>
+      <a className="btn ghost sm rep-link" href={reportUrl(st, "xlsx")} download>엑셀로 받기</a>
+      <a className="btn ghost sm rep-link" href={reportUrl(st, "pdf")} download>PDF로 받기</a>
     </div>
   );
 }

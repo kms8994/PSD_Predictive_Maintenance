@@ -46,13 +46,13 @@ export function EntryForm({ stations, linked, ob, whoName, onSaved }) {
           <select aria-label="문" value={f.pos} onChange={set("pos")}>{[1, 2, 3, 4].map(i => <option key={i} value={i}>{i}</option>)}</select></span></label>
         <label>장애인지<select value={f.reason} onChange={set("reason")}>{opts(catalog.reasons)}</select></label>
         <label>조치사항<select value={f.action} required onChange={set("action")}><option value="">고르기</option>{opts(catalog.actions)}</select></label>
-        <label>장애내용<select value={f.symptom} onChange={set("symptom")}><option value="">-</option>{((p && p.symptoms) || []).map(s => <option key={s}>{s}</option>)}</select></label>
-        <label>고장원인<input type="text" maxLength={500} value={f.cause} onChange={set("cause")} /></label>
-        <label>조치 내용<input type="text" maxLength={500} value={f.detail} onChange={set("detail")} /></label>
-        <label>조치자<input type="text" maxLength={50} value={f.worker} onChange={set("worker")} /></label>
+        <label>장애내용<select value={f.symptom} disabled={!p} onChange={set("symptom")}><option value="">{p ? "(선택)" : "부품을 먼저 고르세요"}</option>{((p && p.symptoms) || []).map(s => <option key={s}>{s}</option>)}</select></label>
+        <label>고장원인<input type="text" maxLength={500} value={f.cause} placeholder="(선택)" onChange={set("cause")} /></label>
+        <label>조치 내용<input type="text" maxLength={500} value={f.detail} placeholder="(선택)" onChange={set("detail")} /></label>
+        <label>조치자<input type="text" maxLength={50} value={f.worker} placeholder="(선택)" onChange={set("worker")} /></label>
       </div>
       {err && <p className="err">{err}</p>}
-      <div className="filters"><button className="btn" type="submit" disabled={busy}>{busy ? "저장하는 중..." : "저장"}</button><span className="small"></span></div>
+      <div className="filters"><button className="btn" type="submit" disabled={busy}>{busy ? "저장하는 중..." : "기록 저장"}</button></div>
     </form>
   );
 }
@@ -110,7 +110,7 @@ export function UploadForm({ linked, openDefault, who, setWho, onCompared, onPic
         <li>틀린 줄은 빼고 나머지를 넣으며, 뺀 줄은 몇 행인지 알려 줍니다.</li></ul></details>
       <label className="small muted">올리는 사람 <input type="text" value={who} onChange={e => setWho(e.target.value)} maxLength={50} placeholder="이름(선택) — 업로드 이력에 남습니다" style={{ minWidth: 240 }} /></label>
       {err && <p className="err">{err}</p>}
-      <button className="btn" type="submit" disabled={busy}>{busy ? "비교하는 중..." : "비교하기"}</button>
+      <button className="btn" type="submit" disabled={busy || !picked}>{busy ? "비교하는 중..." : "비교하기"}</button>
     </form>
   );
   // 연동 파일이 아직 없으면(처음 한 번 하는 설정) 엑셀 올리기를 접어 둔다(2026-11-30)

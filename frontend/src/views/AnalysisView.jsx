@@ -245,7 +245,7 @@ export default function AnalysisView({ view, nonce }) {
         </div>
         <LocPanel loc={loc} wkey={wx} selSt={st} view={view} />
         <div className="panel">
-          <div className="headrow"><h3>역별 고장</h3><span className="small muted">가운데 선 = 보통 역 · 위(빨강) = 고장 많음 · 아래(파랑) = 적음 · 진한 막대만 확실한 차이 · 막대를 누르면 그 역</span></div>
+          <div className="headrow"><h3>역별 고장</h3><span className="small muted">위(빨강) 많음 · 아래(파랑) 적음 · 진한 막대만 확실한 차이 · 누르면 그 역</span></div>
           <StationCols stations={rank.stations} selSt={st} lim={maxR} view={view} />
         </div>
         {w && <WhenPanels w={w} where="노선 전체" />}

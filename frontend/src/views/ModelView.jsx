@@ -153,7 +153,7 @@ function RuleRow({ code, st, view, first, now, life, autoLife, autoHigh, autoMid
       <td><span className="v num"><Shown set={per(st && st.high_prob) || null} auto={autoHigh} unit="%" /></span><span className="e">{num("high_pct", autoHigh, 1, 1, 99, "높음 기준(%)")} {unit("%")}</span></td>
       <td><span className="v num"><Shown set={per(st && st.mid_prob) || null} auto={autoMid} unit="%" /></span><span className="e">{num("mid_pct", autoMid, 1, 1, 99, "보통 기준(%)")} {unit("%")}</span></td>
       <td style={{ whiteSpace: "nowrap" }}>
-        <span className="v"><button type="button" className="btn ghost" onClick={() => { setV({}); setEdit(true); }}>바꾸기</button></span>
+        <span className="v"><button type="button" className="btn ghost sm" onClick={() => { setV({}); setEdit(true); }}>바꾸기</button></span>
         <span className="e"><button type="button" className="btn" disabled={busy} onClick={() => send(true)}>저장</button> <button type="button" className="linkbtn small" onClick={() => setEdit(false)}>취소</button>
           {st && <> <button type="button" className="linkbtn small" disabled={busy} onClick={() => send(false)}>자동으로</button></>}</span>
       </td>

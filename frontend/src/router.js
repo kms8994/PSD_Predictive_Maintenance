@@ -133,10 +133,18 @@ async function resolve(v) {
   try {
     const pp = await api(`/api/parts/${v.partId}`);
     const nv = { name: "station", st: pp.part.station_id, ...(pp.part.door_id ? { door: pp.part.door_id } : {}), open: v.partId };
-    history.replaceState(null, "", encodeView(nv));
+    history.replaceState(history.state, "", encodeView(nv));
     return nv;
   } catch (e) { return { name: "route" }; }
 }
+
+// 이 앱 안에서 몇 번 들어왔는지(history.state.d) — 0이면 "뒤로"가 앱 밖(또는 아무 데도 아닌 곳)으로 나가므로 첫 화면으로 보낸다(2026-12-19)
+const depth = () => (history.state && history.state.d) || 0;
+export function goBack() {
+  if (depth() > 0) history.back();
+  else go({ name: "route" });
+}
+export const atHome = () => depth() === 0 && state.view.name === "route" && !state.view.open;
 
 let drawerPushed = false;  // 부품 패널을 열며 주소를 하나 쌓았으면 닫을 때 뒤로 가기로 닫는다
 
@@ -145,24 +153,24 @@ export function go(v) {
   drawerPushed = false;
   setState(v, true);
   const h = encodeView(v);
-  if (location.hash !== h) history.pushState(null, "", h);
+  if (location.hash !== h) history.pushState({ d: depth() + 1 }, "", h);
   if (!v.keep) window.scrollTo(0, 0);
 }
 // 이미 받은 데이터로 보이는 것만 바꾸고 주소는 고쳐 쓴다(거르기 등 — 상세에 갔다가 뒤로 오면 그대로 보이게)
 export function replaceView(v) {
   setState(v, false);
-  history.replaceState(null, "", encodeView(v));
+  history.replaceState(history.state, "", encodeView(v));
 }
 // 이미 받은 데이터로 보이는 것만 바꾸되 주소는 쌓는다(뒤로 가기로 돌아올 수 있게 — 승강장 문 고르기)
 export function pushView(v) {
   setState(v, false);
   const h = encodeView(v);
-  if (location.hash !== h) history.pushState(null, "", h);
+  if (location.hash !== h) history.pushState({ d: depth() + 1 }, "", h);
 }
 export function openPart(id) {
   const v = { ...state.view, open: id };
   const h = encodeView(v);
-  if (location.hash !== h) { drawerPushed = true; history.pushState(null, "", h); }
+  if (location.hash !== h) { drawerPushed = true; history.pushState({ d: depth() + 1 }, "", h); }
   setState(v, false);
 }
 export function closePart() {
@@ -189,7 +197,7 @@ export async function startRouter() {
   if (started) return;
   started = true;
   const v = decodeHash();
-  if (!location.hash) history.replaceState(null, "", encodeView(v));
+  if (!location.hash) history.replaceState(history.state, "", encodeView(v));
   setState(await resolve(v), true);
   window.addEventListener("popstate", onHistory);
   window.addEventListener("hashchange", onHistory);  // 주소창에 직접 고쳐 넣은 경우
