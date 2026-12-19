@@ -71,7 +71,7 @@ function usageBars(u, mode, year) {
     b.prank = prank; b.pname = pname;
   });
   const note = mode === "month" && year === endY && endM < 12
-    ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${endM + 1}~12월은 비어 있습니다(연도별의 ${year}년 막대엔 남은 기간 예상이 옅은 색으로 들어 있습니다).`
+    ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${endM + 1}~12월은 비어 있습니다(연도별의 ${year}년 막대엔 남은 기간 예상이 빗금으로 들어 있습니다).`
     : mode === "station" && year === endY ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${year}년은 그때까지의 실제 사용만 셉니다.` : "";
   return { bars, note };
 }
@@ -119,6 +119,8 @@ function UsageChart({ bars, mode, vendors }) {
   return (
     <div className="uchart" ref={chart}>
       <svg className="usvg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="부품 사용 막대 그래프">
+        {/* 2026-12-18: 예상 조각은 빗금(옅은 색만으로는 어두운 화면에서 배경에 묻혔다) */}
+        <defs>{["v0", "v1", "v2"].map(v => <pattern key={v} id={"uh-" + v} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style={{ fill: `var(--${v})`, fillOpacity: 0.3 }} /><rect width="3" height="6" style={{ fill: `var(--${v})` }} /></pattern>)}</defs>
         {ticks.map(t => <g key={t}><line className="ug" x1={L} x2={W - R} y1={y(t)} y2={y(t)} /><text className="ax" x={L - 6} y={y(t) + 4} textAnchor="end">{t}</text></g>)}
         <line className="ubase" x1={L} x2={W - R} y1={y(0)} y2={y(0)} />
         {bars.map((b, i) => {
@@ -275,27 +277,31 @@ export default function PlanView({ view, nonce }) {
       <button key={k} type="button" className="segbtn" aria-pressed={k === cur} onClick={() => set(key, k)}>{l}</button>)}</div></div>;
     return (
       <section className="view" id="budget">
-        <div><h2 style={{ margin: 0 }}>내년 부품 수량</h2><p className="small muted" style={{ margin: "4px 0 0" }}>부품을 몇 개 쓰는지 — 지난 기록과 {Y}년 예상 · 연간 예산·자재 계획용{catalog.dummy && <> · 지금은 <b>더미 데이터</b> 결과</>}</p></div>
+        <div><h2 style={{ margin: 0 }}>부품수량</h2><p className="small muted" style={{ margin: "4px 0 0" }}>연간 예산·자재 계획용{catalog.dummy && <> · 지금은 <b>가상 기록</b>으로 계산한 값</>}</p></div>
+        {/* 2026-12-18: 이 탭의 답(내년에 몇 개)을 맨 위 한 줄로. 그래프·표는 그 근거 */}
+        {u.totals.next != null && <div className="panel"><span className="small muted">{u.forecast_year}년에 필요한 부품(교체·단순교체)</span>
+          <div style={{ fontSize: 28, fontWeight: 700, margin: "2px 0" }}>약 {Math.round(u.totals.next).toLocaleString()}개</div>
+          <span className="small muted">{u.totals.this_year != null ? `올해(${u.this_year}년) 약 ${Math.round(u.totals.this_year).toLocaleString()}개 · ` : ""}부품별·업체별 수량은 아래 표, 자세한 내용은 "{Y}년 예상 엑셀"</span></div>}
         <div className="panel" id="usage">
-          <div className="headrow"><div><h3 style={{ margin: 0 }}>{title}</h3><span className="small muted">{sub} · 막대에 마우스를 올리거나 누르면 부품별</span></div>
+          <div className="headrow"><div><h3 style={{ margin: 0 }}>{title}</h3><span className="small muted">막대 = 쓴 부품 수 · 빗금은 예상 · 막대를 누르면 부품별</span></div>
             <div className="filters"><div className="seg" role="group" aria-label="보기">{modes.map(([k, l]) =>
               <button key={k} type="button" className="segbtn" aria-pressed={k === mode} onClick={() => set("bmode", k)}>{l}</button>)}</div></div></div>
           <YearPick years={years} year={year} label={mode === "year" ? "이 해까지 최근 " + YEAR_SPAN + "년" : "연도"} tag={ytag} pick={y => set("byear", y)} />
-          <div className="ulegend small"><span><i className="sw v1"></i>업체 1</span><span><i className="sw v2"></i>업체 2</span><span><i className="sw v1 est"></i><i className="sw v2 est"></i>옅은 색·기울임 숫자 = 예상(모델)</span></div>
+          <div className="ulegend small"><span><i className="sw v1"></i>업체 1</span><span><i className="sw v2"></i>업체 2</span><span><i className="sw v1 est"></i><i className="sw v2 est"></i>빗금 = 아직 안 온 기간의 예상</span></div>
           <UsageChart key={mode + year} bars={bars} mode={mode} vendors={u.vendors} />
           {note && <p className="small muted" style={{ margin: 0 }}>{note}</p>}
         </div>
         <div className="panel" id="utable">
-          <div className="headrow"><div><h3 style={{ margin: 0 }}>표 — {title.replace(" 부품 사용", "")}</h3><span className="small muted">위 그래프와 같은 숫자 · 줄 = {trow === "station" ? "역" : "부품"}, 칸 = {mode === "year" ? "연도" : mode === "month" ? "달" : "역"} · 칸이 진할수록 많이 씀 · <i>기울임 "약"</i> = 예상</span></div>
+          <div className="headrow"><div><h3 style={{ margin: 0 }}>표 — {title.replace(" 부품 사용", "")}</h3><span className="small muted">위 그래프와 같은 숫자 · "약"이 붙은 칸은 예상</span></div>
             <div className="filters tctl">{mode !== "station" && tSeg("trow", [["part", "부품별"], ["station", "역별"]], trow, "줄")}{tSeg("tscope", tscopes.map(k => [k, k]), tscope, "업체")}</div></div>
           {tb.html}
-          <div className="filters" style={{ justifyContent: "flex-end" }}><button type="button" className="btn ghost" onClick={() => downloadCsv(tb.csv, csvName)}>이 표 CSV로 받기</button>
+          <div className="filters" style={{ justifyContent: "flex-end" }}><button type="button" className="btn ghost" onClick={() => downloadCsv(tb.csv, csvName)}>이 표 엑셀로 받기</button>
             <a className="btn ghost" href="/api/budget-plan/export" download style={{ textDecoration: "none" }} title={`${Y}년 예상: 전체·업체별 시트, 역별 시트, 80% 범위, 방법 설명`}>{Y}년 예상 엑셀(자세히)</a></div>
         </div>
         <details className="more"><summary className="small">어떻게 셌나</summary><ul className="small muted" style={{ margin: "6px 0 0", paddingLeft: 20 }}>
           <li>부품 사용 = 조치가 <b>교체</b>(주요 부품) 또는 <b>단순교체</b>(부속 부품)인 건수. 수리·조정·리셋은 부품을 사지 않는 것으로 봅니다.</li>
-          <li>지난 해는 정비 기록 그대로입니다. 올해 남은 기간과 {Y}년은 모델 예상(옅은 색)입니다: 부품 하나하나를 지금 나이에서 출발시켜, 기록으로 배운 수명(역 × 부품, 날씨 반영)으로 500번 굴려 본 평균입니다. 고장 나면 그 부품의 지난 조치 비율대로 교체·수리를 고르고, 수리면 나이가 그대로라 다시 빨리 고장 납니다.</li>
-          <li>{Y}년 달별은 한 해 합계를 날씨·고장 탭에서 잰 달별 차이로 나눴습니다{r.seasonal ? "" : "(지금은 잴 수 없어 고르게 나눔)"}. 사전조치 교체는 지난 1년 비율로 더합니다.</li>
+          <li>지난 해는 정비 기록 그대로입니다. 올해 남은 기간과 {Y}년은 모델 예상(빗금)입니다: 부품 하나하나를 지금 나이에서 출발시켜, 기록으로 배운 수명(역 × 부품, 날씨 반영)으로 500번 굴려 본 평균입니다. 고장 나면 그 부품의 지난 조치 비율대로 교체·수리를 고르고, 수리면 나이가 그대로라 다시 빨리 고장 납니다.</li>
+          <li>{Y}년 달별은 한 해 합계를 "고장분석" 탭에서 잰 달별 차이로 나눴습니다{r.seasonal ? "" : "(지금은 잴 수 없어 고르게 나눔)"}. 사전조치 교체는 지난 1년 비율로 더합니다.</li>
           <li>사전조치가 나이를 되돌리는 효과는 넣지 않아 조금 많게 나올 수 있습니다. 더미 기록이면 시뮬레이터 가정이 맞을 때의 값입니다.</li>
         </ul></details>
       </section>

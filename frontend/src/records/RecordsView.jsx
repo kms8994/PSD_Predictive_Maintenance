@@ -166,8 +166,8 @@ export default function RecordsView({ view, nonce: renderId }) {
         onCompared={(r, o) => showCmp({ where: "upload", r, o: { ...o, onClose: () => setCmp(null) } }, cmpRef)}
         onPicked={() => { if (cmp && cmp.where === "upload") setCmp(null); }} onApplied={finishApply} />
       <div id="cmp" ref={cmpRef}>{cmpBox("upload")}</div>
-      <History batches={hist.batches} onUndo={undo} />
       <RecordList view={view} rec={rec} stations={opened} />
+      <History batches={hist.batches} onUndo={undo} />
     </section>
   );
 }
@@ -179,8 +179,8 @@ function SetAnyway({ label, onSet }) {
 
 function History({ batches, onUndo }) {
   return (
-    <div className="panel">
-      <div className="headrow"><h3>업로드 이력</h3><span className="small muted">되돌리기는 가장 최근 업로드부터 차례로 됩니다</span></div>
+    // 2026-12-18: 잘못 올렸을 때만 보는 칸이라 접어 둔다
+    <details className="more panel"><summary><b>업로드 이력</b> <span className="small muted">잘못 올린 파일을 되돌릴 때 · 가장 최근 것부터 차례로 되돌립니다</span></summary>
       {batches.length ? <div className="scroll"><table><tbody>
         <tr><th>올린 때</th><th>올린 사람</th><th>파일</th><th>비교 범위</th><th>새 기록</th><th>고침</th><th>지움</th><th></th></tr>
         {batches.map(b => (
@@ -193,7 +193,7 @@ function History({ batches, onUndo }) {
           </tr>
         ))}
       </tbody></table></div> : <p className="small muted">아직 올린 파일이 없습니다.</p>}
-    </div>
+    </details>
   );
 }
 

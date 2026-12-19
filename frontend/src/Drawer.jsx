@@ -9,6 +9,12 @@ const SRC = {
   humid: [["Peck 습도 모델", "https://metricgate.com/docs/peck-temperature-humidity-bias/"]],
   motor: [["NSWC-98 식 14-4 권선 온도 계수", "https://everyspec.com/USN/NSWC/NSWC-98_RELIABILITY_HDBK_SEP1998_55321/"]],
 };
+// 처음 보는 담당자에게 상태별로 무엇을 하면 되는지 한 줄(2026-12-18)
+const TODO = {
+  빨강: "6개월 안에 고장 날 가능성이 큽니다. 다음 점검 때 가장 먼저 확인하고, 교체할 부품을 미리 준비하세요.",
+  노랑: "다음 정기 점검 때 함께 확인하세요.",
+  초록: "지금은 따로 챙기지 않아도 됩니다.",
+};
 const Src = ({ list }) => <ol className="src">{list.map(x => <li key={x[1]}><a href={x[1]} target="_blank" rel="noopener">{x[0]}</a></li>)}</ol>;
 
 function PartPanel({ p, view }) {
@@ -61,9 +67,15 @@ function PartPanel({ p, view }) {
       <div className="duebox">
         <span className="small muted">앞으로 6개월 안에 고장 날 가능성</span>
         <span className="big" style={status === "빨강" ? { color: "var(--red)" } : undefined}>{pct(p.prob)}</span>
-        <span className="small muted">지금 나이 {yr(p.age)}({fromRep ? "마지막 교체" : "설치"} {dotDate(p.install_date)}부터) · 이 역 같은 부품은 보통 {yr(p.cycle_years)}쯤 버팁니다</span>
+        <span className="small muted">쓴 지 {yr(p.age)}({fromRep ? "마지막 교체" : "설치"} {dotDate(p.install_date)}부터) · 이 역 같은 부품은 보통 {yr(p.cycle_years)}쯤 버팁니다</span>
       </div>
-      {status === "확인_필요" && <p className="small">이 부품은 전 역 고장 기록이 {cal ? cal.type_failures : 0}건뿐이라 수명을 아직 믿기 어렵습니다(기록 부족). 기록이 쌓이면 자동으로 바뀝니다.</p>}
+      {status === "확인_필요" ? <p className="small">이 부품은 전 역 고장 기록이 {cal ? cal.type_failures : 0}건뿐이라 수명을 아직 믿기 어렵습니다(기록 부족). 기록이 쌓이면 자동으로 바뀝니다.</p>
+        : <p className="small"><b>할 일:</b> {TODO[status]}</p>}
+      <section className="panel"><h3>이 부품의 교체·점검 이력 <span className="small muted">{part.door_label}</span></h3>
+        {history.length ? <div className="list">{history.map((r, i) => <div key={i} className="row" style={{ cursor: "default" }}><span className="pill s-check">{catalog.reasons[r.reason]}</span>
+          <span className="what">{dotDate(r.replaced_on)} · <ActText r={r} /></span><span className="small muted">{r.created_by || ""}</span></div>)}</div> : <p className="muted small">기록 없음</p>}</section>
+      {/* 2026-12-18: 수명 계산 설명(버티는 기간·날씨 수명)은 처음 보는 담당자에겐 너무 많아 한 번 더 접었다 */}
+      <details className="more panel"><summary><b>수명은 어떻게 계산했나요?</b> <span className="small muted">이 역 보통 {yr(p.cycle_years)}</span></summary>
       <section className="panel">
         <h3>이 역에서 보통 버티는 기간</h3>
         <div className="cycle"><span className="big">{yr(p.cycle_years)}</span>{cal && cal.failures ? <span className="pill s-info">이 역 고장 {cal.failures}건으로 배움</span> : <span className="pill s-check">아직 고장 기록 없음</span>}{cal && cal.manual_years ? <span className="pill s-amber">담당자가 정한 수명</span> : null}</div>
@@ -83,13 +95,11 @@ function PartPanel({ p, view }) {
         <div className="headrow"><h3>{weather_basis ? `날씨로 계산한 수명 ${yr(cycle.base_years)}` : "날씨 영향"}</h3><JPill j={cycle.judgment} /></div>
         <p className="small">{weather_basis
           ? `이 부품은 습도·기온·일교차에 따라 빨리 닳는 원인이 있어, 이 역 가까운 기상 관측소(${weather_basis.observatory})의 실제 날씨로 제조사 권장 10년을 줄이거나 늘렸습니다. ${JUDGE[cycle.judgment][2]}`
-          : cycle.judgment === "공식없음" ? "날씨 계산 공식이 없는 부품이라, 습기·더위·추위·바람이 수명에 주는 영향을 고장 기록으로 배웁니다. 부품별로 얼마나 배웠는지는 AI 관리 › \"날씨가 수명에 주는 영향\"에서 봅니다."
+          : cycle.judgment === "공식없음" ? "날씨 계산 공식이 없는 부품이라, 습기·더위·추위·바람이 수명에 주는 영향을 고장 기록으로 배웁니다. 부품별로 얼마나 배웠는지는 \"기준\" 탭의 \"날씨가 수명에 주는 영향\"에서 봅니다."
           : JUDGE.날씨무관[2]}</p>
         {weather_basis ? <details className="more"><summary>계산 자세히(공식·날씨·원인별 비중·출처)</summary>{range}{basis}</details> : basis}
       </section>
-      <section className="panel"><h3>이 부품의 교체·점검 이력 <span className="small muted">{part.door_label}</span></h3>
-        {history.length ? <div className="list">{history.map((r, i) => <div key={i} className="row" style={{ cursor: "default" }}><span className="pill s-check">{catalog.reasons[r.reason]}</span>
-          <span className="what">{dotDate(r.replaced_on)} · <ActText r={r} /></span><span className="small muted">{r.created_by || ""}</span></div>)}</div> : <p className="muted small">기록 없음</p>}</section>
+      </details>
       {!onStation && <button className="linkbtn" onClick={() => go({ name: "station", st: part.station_id, ...(part.door_id ? { door: part.door_id } : {}) })}>{part.station_name} 역 상세로 ›</button>}
     </div>
   </>;

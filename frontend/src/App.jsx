@@ -16,11 +16,12 @@ import RecordsView from "./records/RecordsView.jsx";
 
 // 머리 영역(탭·뒤로·밝기·연동 알림)과 화면 틀. 화면은 주소(router.js)를 따라 고른다
 // 첫 화면은 역별 현황(2026-12-11 이번 달 점검 탭 뺌 — 정비기록 기간·노선 상태·점검표는 역별 현황 위로)
+// 2026-12-18 탭 이름을 "그 탭에서 무엇을 하는지"로(처음 보는 담당자가 이름만 보고 고를 수 있게). [id, 이름, 주소, 마우스 올림 설명]
 const TABS = [
-  ["route", "역별 현황", { name: "route" }],
-  ["plan", "내년 부품 수량", { name: "plan" }],
-  ["analysis", "날씨·고장", { name: "analysis" }],
-  ["records", "정비기록", { name: "records" }],
+  ["route", "점검", { name: "route" }, "역마다 6개월 안에 고장 날 가능성이 높은 부품과 점검표"],
+  ["plan", "부품수량", { name: "plan" }, "내년에 교체할 부품이 몇 개인지 — 예산·자재 계획용"],
+  ["analysis", "고장분석", { name: "analysis" }, "어느 역·계절·날씨에 고장이 평소보다 많은지"],
+  ["records", "정비기록", { name: "records" }, "정비기록 엑셀을 올리거나 직접 입력하고, 올린 기록을 보기"],
 ];
 const TAB_OF = { route: "route", station: "route", part: "route", plan: "plan", records: "records", analysis: "analysis", model: "ai" };
 const VIEWS = { route: RouteView, station: StationView, plan: PlanView, analysis: AnalysisView, model: ModelView, records: RecordsView };
@@ -46,10 +47,10 @@ export default function App() {
           {/* 날짜 옆의 ‹ ›가 날짜를 바꾸는 버튼처럼 보여(2026-11-30) 왼쪽 끝 "← 뒤로" 하나로. 앞으로 가기는 브라우저 버튼으로 */}
           <button className="navbtn backbtn" aria-label="이전 화면으로" title="이전 화면으로" onClick={() => history.back()}>← 뒤로</button>
           <span className="badge" aria-hidden="true">동해</span><h1>스크린도어 교체 관리</h1>
-          <span className="asof">{catalog.today ? dotDate(catalog.today) + " 기준" + (catalog.taxonomy === "sample" ? " · 예시 분류표" : "") : ""}</span>
+          <span className="asof" title={catalog.taxonomy === "sample" ? "코레일 장애 분류표 파일이 없어 예시 부품으로 보여 줍니다" : undefined}>{catalog.today ? dotDate(catalog.today) + " 기준" + (catalog.taxonomy === "sample" ? " · 예시 부품" : "") : ""}</span>
           <nav className="tabs" role="tablist">
-            {TABS.map(([id, label, v]) => <button key={id} className="tab" role="tab" aria-selected={ready && tab === id} onClick={() => go(v)}>{label}</button>)}
-            <button className="tab" role="tab" aria-selected={ready && tab === "ai"} title="상태 기준·날씨 학습·AI 모델" onClick={() => go({ name: "model" })}>⚙ AI 관리</button>
+            {TABS.map(([id, label, v, desc]) => <button key={id} className="tab" role="tab" aria-selected={ready && tab === id} title={desc} onClick={() => go(v)}>{label}</button>)}
+            <button className="tab" role="tab" aria-selected={ready && tab === "ai"} title="높음·보통을 나누는 기준과 부품 수명 바꾸기 (처음엔 바꿀 필요 없음)" onClick={() => go({ name: "model" })}>⚙ 기준</button>
           </nav>
           <ThemeSwitch />
         </div>

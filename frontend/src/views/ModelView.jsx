@@ -165,8 +165,9 @@ function StatusRules({ ss, view }) {
   return (
     <div className="panel" id="srules">
       <div className="headrow"><h3>상태 기준 <span className="small muted">높음·보통을 나누는 기준과 수명</span></h3></div>
-      <p className="small muted">상태 = 앞으로 6개월 안에 고장 날 가능성. 지금 기본은 <b>{pct(D.high_prob)} 이상 높음</b>, {pct(D.mid_prob)} 이상 보통입니다. 높음이 너무 많이(적게) 걸리면 부품마다 기준을 바꿀 수 있습니다.
-        <b>수명</b>은 기록으로 배운 값(역마다 다름)인데, 현장 경험과 너무 다르면 직접 정할 수 있습니다 — 그 부품의 모든 역에 그 수명을 씁니다. 흐린 글씨는 자동 값, 굵은 글씨는 담당자가 정한 값입니다. 바꾼 사람·때·이유를 남깁니다.</p>
+      <p className="small muted">6개월 안에 고장 날 가능성이 <b>{pct(D.high_prob)} 이상이면 높음</b>, {pct(D.mid_prob)} 이상이면 보통입니다.</p>
+      <details className="more"><summary className="small">언제 바꾸나요?</summary><p className="small muted">높음이 너무 많이(적게) 걸리면 부품마다 기준을 바꿀 수 있습니다.
+        <b>수명</b>은 기록으로 배운 값(역마다 다름)인데, 현장 경험과 너무 다르면 직접 정할 수 있습니다 — 그 부품의 모든 역에 그 수명을 씁니다. 흐린 글씨는 자동 값, 굵은 글씨는 담당자가 정한 값입니다. 바꾼 사람·때·이유를 남깁니다.</p></details>
       <div className="scroll"><table className="ptable antable ssrules"><thead><tr><th>부품</th><th>지금 상태</th><th>수명<br /><span className="small muted" style={{ fontWeight: 400 }}>배운 값 · 역마다 다름</span></th><th>높음 기준</th><th>보통 기준</th><th></th></tr></thead>
         <tbody>
           <RuleRow code="*" st={dst} view={view} first="high_pct" style={{ background: "var(--amber-soft)" }} now={null}
@@ -219,15 +220,15 @@ function WeatherSens({ ws, view }) {
     // '없음'은 이미 영향이 거의 0이라 끄기 버튼을 두지 않는다 — 현장 판단으로 끌 것은 '조금·큼'뿐
     return <td key={b} title={t}><span className={"pill " + level[1]}>{level[0]}</span>{level[0] !== "없음" && <><br />{btn}</>}</td>;
   };
+  // 2026-12-18: 처음 보는 담당자는 거의 쓰지 않는 칸이라 접어 둔다(제목만 보임)
   return (
-    <div className="panel" id="wsens">
-      <div className="headrow"><h3>날씨가 수명에 주는 영향 <span className="small muted">부품마다 기록으로 배움</span></h3></div>
+    <details className="more panel" id="wsens"><summary><b>날씨가 수명에 주는 영향</b> <span className="small muted">부품마다 기록으로 배움 · 보통은 그대로 두면 됩니다</span></summary>
       <p className="small muted">습한(더운·추운·바람 센) 날에 부품이 더 빨리 닳는지를 기록으로 배웁니다. 기록이 충분히 보여 줄 때만 "조금·큼"이 되고, 아니면 "없음"에 머뭅니다. 고장이 {ws.min_failures}건 안 되는 부품과 날씨 공식이 이미 있는 모터·DCU는 재지 않습니다. "조금·큼"인데 현장에서 보기에 상관없는 날씨면 <b>끄기</b> — 영향을 0으로 고정하고 이력을 남깁니다. 칸에 마우스를 올리면 숫자가 보입니다. 오른쪽 칸은 날씨 때문에 역마다 부품이 닳는 속도가 평균보다 얼마나 빠르거나 느린지입니다.</p>
       <div className="scroll"><table className="ptable antable"><thead><tr><th>부품</th>{ws.bundles.map(b => <th key={b}>{WS_LABEL[b]}</th>)}<th title="날씨 때문에 역마다 부품이 닳는 속도가 평균보다 얼마나 다른지">역마다 닳는 속도<br /><span className="small muted" style={{ fontWeight: 400 }}>평균 대비</span></th></tr></thead>
         <tbody>{ws.parts.map(x => <tr key={x.code}><td><b>{x.name}</b> <span className="small muted">{x.group}</span><div className="small muted">{x.estimated ? `고장 ${x.failures}건` : x.reason}</div></td>
           {ws.bundles.map(b => cell(x, b))}
           <td className="num small">{x.speed_max - x.speed_min > 0.005 ? `${xr(x.speed_min)} ~ ${xr(x.speed_max)}` : <span className="muted">-</span>}</td></tr>)}</tbody></table></div>
-    </div>
+    </details>
   );
 }
 
@@ -254,7 +255,7 @@ export default function ModelView({ view, nonce }) {
     const seen = m => isPre(m) ? `앱 기록 안 봄(가상 노선${m.metrics.pretrained ? " " + m.metrics.pretrained.lines + "벌" : ""}로 학습)` : `기록 ~${dotDate(m.data_end)}`;
     return (
       <section className="view">
-        <div><h2 style={{ margin: 0 }}>AI 관리</h2><p className="small muted" style={{ margin: "4px 0 0" }}>상태를 나누는 기준과 날씨 학습을 담당자가 정합니다. 바꾸면 모든 화면에 바로 반영됩니다.</p></div>
+        <div><h2 style={{ margin: 0 }}>기준</h2><p className="small muted" style={{ margin: "4px 0 0" }}>처음에는 바꿀 필요가 없습니다. 현장 판단과 너무 다를 때만 부품별로 기준이나 수명을 바꾸세요 — 바꾸면 모든 화면에 바로 반영되고, 바꾼 사람·때·이유가 남습니다.</p></div>
         {ss && <StatusRules ss={ss} view={view} />}
         {ws && <WeatherSens ws={ws} view={view} />}
         <details className="more" open={!!(view.ast || view.apart || rt.running) || undefined}><summary><b>AI 모델</b> <span className="small muted">개발자용 — 머신러닝 위험도 순위, 성능, 학습 이력</span></summary>

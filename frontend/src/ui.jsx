@@ -31,11 +31,11 @@ export function Legend({ checkN = 0, extra = null }) {
   );
 }
 
-// 서버를 막 켠 뒤에는 수명 보정·내년 예측을 미리 계산하느라 20초쯤 걸린다 — 빈 화면으로 기다리게 하지 않고 이유를 적는다(2026-11-30)
+// 서버를 막 켠 뒤에는 수명 보정·내년 예측을 미리 계산하느라 몇 초 걸린다(제출본 첫 실행 화면 대기 약 4초, 2026-12-19) — 빈 화면으로 기다리게 하지 않고 이유를 적는다(2026-11-30)
 export function Loading() {
   const [slow, setSlow] = useState(false);
   useEffect(() => { const t = setTimeout(() => setSlow(true), 1500); return () => clearTimeout(t); }, []);
-  return <p className="muted loading" style={{ paddingTop: 18 }}>불러오는 중…{slow && <> <span className="small">서버를 켠 직후에는 수명과 내년 예측을 처음 계산하느라 <b>20초쯤</b> 걸릴 수 있습니다. 한 번 계산하면 다음부터는 바로 열립니다.</span></>}</p>;
+  return <p className="muted loading" style={{ paddingTop: 18 }}>불러오는 중…{slow && <> <span className="small">서버를 켠 직후에는 처음 계산하느라 <b>몇 초</b> 걸릴 수 있습니다.</span></>}</p>;
 }
 export const ErrorPanel = ({ msg, retry }) => (
   <section className="view"><div className="panel"><h2>불러오지 못했습니다</h2><p className="small muted">{msg}</p><button className="btn" onClick={retry}>다시 시도</button></div></section>

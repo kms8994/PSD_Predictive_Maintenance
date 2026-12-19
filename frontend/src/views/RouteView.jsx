@@ -2,7 +2,7 @@
 // 정비기록 기간 → 노선 상태 → 기준·점검표 → 역 목록(이름으로 찾기) 또는 역 x 부품 격자
 import { useState } from "react";
 import { api, catalog, dotDate, pct, openPlan, STATE } from "../shared.js";
-import { Legend, Loaded, useLoad, goBtn, goRow, MiniBar } from "../ui.jsx";
+import { Loaded, useLoad, goBtn, goRow } from "../ui.jsx";
 
 const STALE_DAYS = 45;  // 마지막 기록이 이보다 오래되면 "새 기록 반영 필요"(한 달에 한 번 반영 기준)
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
@@ -10,13 +10,13 @@ const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000)
 function Fresh({ h }) {
   const d = h.data, b = d.last_batch;
   const link = <button className="linkbtn" style={{ padding: 0, whiteSpace: "nowrap" }} {...goBtn({ name: "records" })}>정비기록 올리기 ›</button>;
-  if (!d.records) return <div className="fresh stale"><span><b>정비기록 없음</b></span>{link}</div>;
+  if (!d.records) return <div className="fresh stale"><span><b>정비기록이 아직 없습니다</b> — 기록을 올려야 고장 가능성을 계산합니다.</span>{link}</div>;
   const gap = daysBetween(d.to, h.today), stale = gap > STALE_DAYS;
+  // 2026-12-18 처음 보는 담당자용으로 줄임: "마지막 반영·화면에서 올림"은 정비기록 탭 업로드 이력에 있다
   return (
-    <div className={"fresh" + (stale ? " stale" : "")}>
-      <span>정비기록 <b>{dotDate(d.from)} ~ {dotDate(d.to)}</b> · {d.records.toLocaleString()}건
-        {b && <> · 마지막 반영 <b>{dotDate(b.uploaded_at.slice(0, 10))}</b> <span className="muted">({b.source === "link" ? "연동 파일" : "화면에서 올림"})</span></>}
-        {stale && <><br /><span className="stale-note">마지막 기록 <b>{gap}일 전</b> — 새 기록 반영 필요</span></>}</span>
+    <div className={"fresh" + (stale ? " stale" : "")} title={b ? `마지막으로 올린 날 ${dotDate(b.uploaded_at.slice(0, 10))}` : undefined}>
+      <span>정비기록 <b>{d.records.toLocaleString()}건</b>으로 계산 중 <span className="muted">({dotDate(d.from)} ~ {dotDate(d.to)})</span>
+        {stale && <><br /><span className="stale-note">가장 최근 기록이 <b>{gap}일 전</b> 것입니다 — 새 정비기록을 올려 주세요</span></>}</span>
       {link}
     </div>
   );
@@ -47,11 +47,12 @@ function StationItem({ s }) {
   const badges = [c.빨강 ? <span key="r" className="pill stp s-red" title="높음인 부품 수">높음 {c.빨강}개</span> : null,
     c.노랑 ? <span key="y" className="pill stp s-amber" title="보통인 부품 수">보통 {c.노랑}개</span> : null].filter(Boolean);
   const fallback = s.in_service ? <span className="pill stp s-green">낮음</span> : <span className="pill s-check">개통 전</span>;
-  const meta = s.next ? `6개월 예상 고장 약 ${Math.round(s.expected || 0)}건 · 가장 높은 것 ${catalog.part[s.next.part_type_code].name} ${pct(s.next.prob)}` : openPlan(s);
+  // 2026-12-18: 숫자 두 개(예상 고장 건수·가능성 %)와 작은 막대 대신 "먼저 볼 부품" 하나만
+  const meta = !s.in_service ? openPlan(s) : (c.빨강 || c.노랑) && s.next ? `먼저 볼 부품: ${catalog.part[s.next.part_type_code].name}` : "지금 챙길 부품 없음";
   return (
     <li><button className="st" {...goBtn({ name: "station", st: s.id })}>
-      <span className="body"><span className="name">{s.name}</span><span className="meta">{meta}</span><MiniBar c={c} /></span>
-      <span className="badges">{s.repeat_doors ? <span className="pill s-rep">↻ 반복 {s.repeat_doors}</span> : null}{badges.length ? badges : fallback}</span>
+      <span className="body"><span className="name">{s.name}</span><span className="meta">{meta}</span></span>
+      <span className="badges">{s.repeat_doors ? <span className="pill s-rep" title="같은 역 다른 문보다 고장이 유난히 잦은 문">↻ 반복 고장 문 {s.repeat_doors}곳</span> : null}{badges.length ? badges : fallback}</span>
       <span className="chev" aria-hidden="true">›</span>
     </button></li>
   );
@@ -119,10 +120,10 @@ export default function RouteView({ view, nonce }) {
     <section className="view">
       <Fresh h={h} />
       <RouteMap stations={data.stations} />
-      <div className="headrow"><Legend />
+      {/* 2026-12-18: 색 설명은 노선 상태 아래 한 줄로 충분해 가능성 % 범례는 뺐다(역 화면·설정에 있음). "높음만" 버튼도 하나로 */}
+      <div className="headrow"><p className="small muted" style={{ margin: 0 }}>높음 = 6개월 안에 고장 날 가능성 큼 · 보통 = 다음 점검 때 함께 확인</p>
         <div className="filters">
-          <a className="btn" href="/api/checklist?level=all" download style={{ textDecoration: "none" }} title="업체 → 역 → 문 순서 · 점검 결과·조치·점검자 칸이 비어 있는 엑셀 · 반복 고장 의심 문 시트 포함">점검표 내려받기 (높음·보통)</a>
-          <a className="btn ghost" href="/api/checklist?level=high" download style={{ textDecoration: "none" }}>높음만</a>
+          <a className="btn" href="/api/checklist?level=all" download style={{ textDecoration: "none" }} title="업체 → 역 → 문 순서 · 점검 결과·조치·점검자 칸이 비어 있는 엑셀 · 반복 고장 의심 문 시트 포함">점검표 엑셀 받기</a>
           <div className="seg" role="group" aria-label="보기 방식">{[[false, "목록"], [true, "격자"]].map(([g, l]) =>
             <button key={l} type="button" className="segbtn" aria-pressed={!!view.grid === g} {...goBtn({ name: "route", grid: g || undefined, keep: true })}>{l}</button>)}</div></div></div>
       {view.grid ? <><RoutePatterns stations={data.stations} /><RouteGrid stations={data.stations} /></> : <RouteList stations={data.stations} />}

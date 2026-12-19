@@ -1,8 +1,10 @@
-// 역 상세: 왼쪽 역 목록, 역 요약·보고서·역 정보, 부품별 상태(요약 / 문마다 전체), 승강장 안전문(문 고르기), 문 칸, 역 장비 그림
+// 역 상세: 왼쪽 역 목록, 역 요약·보고서, 점검할 부품(높음·보통만, 나머지는 접음), 승강장 안전문(처음엔 가장 나쁜 문, 누르면 그 문 칸),
+// 맨 아래 "더 보기"(문마다 전체 표 · 역 장비 그림 · 역 정보) — 2026-12-18 역 화면 간소화
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, catalog, toast, pct, yr, dotDate, fmtDateKR, openLabel, openPlan, copyText, downloadCsv, STATE, RANK, byUrgency } from "../shared.js";
 import { go, pushView, replaceView } from "../router.js";
 import { Pill, Legend, Loaded, useLoad, goBtn, goRow, keyClick, MiniBar, ReportBox } from "../ui.jsx";
+import psdPhoto from "../assets/psd-front.jpg";
 
 // 반복 고장 의심 문(psd/repeat.py): 건수만 보면 절반이 넘는 문이 걸려서, 같은 역 다른 문 평균과 비교해
 // 우연이라 보기 어려운 문만 보여 준다. 판정 기준은 API가 준 값을 그대로 적는다
@@ -22,7 +24,6 @@ function dailyTrips(interval) {
   const PEAK_MIN = 4 * 60; // 출퇴근 피크 합 4시간(아침·저녁 2시간씩) 가정
   return Math.round(PEAK_MIN / interval.peak + (SERVICE_SPAN_MIN - PEAK_MIN) / interval.offpeak);
 }
-const worstDoor = doors => doors.reduce((a, d) => (RANK[d.worst_status] < RANK[a.worst_status] || (RANK[d.worst_status] === RANK[a.worst_status] && d.worst_prob > a.worst_prob)) ? d : a);
 
 function StationNav({ stations, st }) {
   const nav = useRef(null);
@@ -111,9 +112,8 @@ function DoorListRow({ stName, p, x, open }) {
   );
 }
 
-// ---------- 부품별 상태: "부품별 요약" / "문마다 전체"(2026-11-27) ----------
-// 문마다 전체 = 이 역의 모든 부품(문마다 + 역 공통)을 엑셀처럼 한 줄씩. 선로·종류·상태로 거르고, 머리글을 눌러 정렬, CSV로 받는다.
-let psTab = "sum";  // 다른 역으로 가도 보던 탭이 그대로
+// ---------- 문마다 전체(2026-11-27) — 2026-12-18부터 맨 아래 "더 보기" 안 ----------
+// 이 역의 모든 부품(문마다 + 역 공통)을 엑셀처럼 한 줄씩. 선로·종류·상태로 거르고, 머리글을 눌러 정렬, CSV로 받는다.
 function AllParts({ parts, sides, stName }) {
   const [xs, setXs] = useState({ sort: "loc", dir: 1, side: "", group: "", status: "" });
   const order = Object.keys(sides);
@@ -147,11 +147,14 @@ function AllParts({ parts, sides, stName }) {
     {!rows.length && <p className="small muted">거른 조건에 맞는 부품이 없습니다.</p>}
   </>;
 }
-function PartSummary({ parts, stName, view, sides }) {
-  const [tab, setTab] = useState(() => (view.plist && !view.keep) ? "sum" : psTab);  // 현황에서 "문 N개"로 들어오면 문 목록이 있는 요약으로
+// ---------- 점검할 부품(2026-12-18) ----------
+// 역 화면에서 담당자가 할 일은 "높음·보통인 부품을 어느 문에서 챙기나" 하나다. 전 종류를 다 펼치면 무엇을 할지 안 보여서
+// 높음·보통만 보이고, 낮음·기록 부족은 접어 둔다. "6개월 예상 고장" 열은 뺐다(같은 내용은 내년 부품 수량 탭).
+const isAct = x => x.status === "빨강" || x.status === "노랑";
+function PartSummary({ parts, stName, view }) {
   const [open, setOpen] = useState(() => new Set(view.plist ? [view.plist] : []));
+  const [showRest, setShowRest] = useState(false);
   const box = useRef(null);
-  useEffect(() => { psTab = tab; }, [tab]);
   // 현황에서 "문 N개"를 눌러 막 들어왔을 때만 목록까지 내려 준다
   useEffect(() => {
     const el = box.current?.querySelector(".plist:not([hidden])");
@@ -165,42 +168,64 @@ function PartSummary({ parts, stName, view, sides }) {
     // 주소에도 남겨, 문·방향을 바꿔도 펼친 목록이 그대로 있게 한다
     replaceView({ ...view, plist: was ? (view.plist === code ? undefined : view.plist) : code });
   };
-  const total = catalog.partTypes.reduce((n, p) => n + (parts[p.code] ? parts[p.code].total : 0), 0);
   const rows = catalog.partTypes.filter(p => parts[p.code]).map(p => ({ p, x: parts[p.code] })).sort((a, b) => byUrgency(a.x, b.x));
+  const act = rows.filter(r => isAct(r.x)), rest = rows.filter(r => !isAct(r.x));
+  const row = ({ p, x }) => {
+    const listable = p.unit !== "station" && isAct(x);
+    const isOpen = listable && open.has(p.code);
+    const n = x.counts.빨강 + x.counts.노랑;
+    return [
+      <tr key={p.code} className="prow" {...goRow({ name: "part", partId: x.part_id })}><td><b>{p.name}</b></td><td><Pill s={x.status} /></td><td className="num"><b>{pct(x.prob)}</b></td>
+        <td className="num">{p.unit === "station" ? <span className="muted">역 장비</span> : n ? <>{n} <span className="muted">/ {x.total}개</span></> : <span className="muted">—</span>}</td>
+        <td>{listable && <button type="button" className="linkbtn" style={{ padding: 0 }} aria-expanded={isOpen} onClick={e => toggle(e, p.code)}>{isOpen ? "문 목록 닫기" : "문 목록"}</button>}</td></tr>,
+      listable && <DoorListRow key={p.code + "-l"} stName={stName} p={p} x={x} open={isOpen} />,
+    ];
+  };
   return (
     <div className="panel" id="partsum" ref={box}>
-      <div className="headrow"><h3>부품별 상태</h3><div className="seg" role="group" aria-label="보기 방식">
-        <button type="button" className="segbtn" aria-pressed={tab === "sum"} onClick={() => setTab("sum")}>부품별 요약</button>
-        <button type="button" className="segbtn" aria-pressed={tab === "all"} onClick={() => setTab("all")}>문마다 전체 ({total.toLocaleString()}개)</button></div></div>
-      <p className="small muted" style={{ margin: "0 0 8px" }}>{tab === "sum"
-        ? '앞으로 6개월 안 고장 가능성이 높은 부품부터 · 줄을 누르면 가장 높은 부품 상세 · "문 목록"은 어느 문인지'
-        : "이 역의 모든 부품을 한 줄씩 · 머리글을 누르면 정렬 · 줄을 누르면 부품 상세"}</p>
-      <div hidden={tab !== "sum"}><div className="scroll"><table className="ptable"><tbody>
-        <tr><th>부품</th><th>상태</th><th title="문이 여럿이면 그중 가장 높은 문의 값">6개월 안 고장 가능성<br /><span className="small muted" style={{ fontWeight: 400 }}>가장 높은 곳</span></th><th>높음·보통인 문</th>
-          <th title="이 역 그 부품들의 가능성 합">6개월 예상 고장<br /><span className="small muted" style={{ fontWeight: 400 }}>이 역 그 부품 전체</span></th><th></th></tr>
-        {rows.map(({ p, x }) => {
-          const listable = p.unit !== "station" && (x.status === "빨강" || x.status === "노랑");
-          const isOpen = listable && open.has(p.code);
-          const n = x.counts.빨강 + x.counts.노랑;
-          return [
-            <tr key={p.code} className="prow" {...goRow({ name: "part", partId: x.part_id })}><td><b>{p.name}</b></td><td><Pill s={x.status} /></td><td className="num"><b>{pct(x.prob)}</b></td>
-              <td className="num">{p.unit === "station" ? <span className="muted">역 장비</span> : n ? <>{n} <span className="muted">/ {x.total}개</span></> : <span className="muted">0 / {x.total}개</span>}</td>
-              <td className="num muted">{x.expected >= 0.95 ? `약 ${Math.round(x.expected)}건` : "1건 미만"}</td>
-              <td>{listable && <button type="button" className="linkbtn" style={{ padding: 0 }} aria-expanded={isOpen} onClick={e => toggle(e, p.code)}>{isOpen ? "문 목록 닫기" : "문 목록"}</button>}</td></tr>,
-            listable && <DoorListRow key={p.code + "-l"} stName={stName} p={p} x={x} open={isOpen} />,
-          ];
-        })}
-      </tbody></table></div></div>
-      {tab === "all" && <div><AllParts parts={parts} sides={sides} stName={stName} /></div>}
+      <div className="headrow"><h3>점검할 부품</h3></div>
+      <p className="small muted" style={{ margin: "0 0 8px" }}>{act.length
+        ? '앞으로 6개월 안 고장 가능성이 높음·보통인 부품 · "문 목록"을 누르면 어느 문인지'
+        : "지금 높음·보통인 부품이 없습니다."}</p>
+      <div className="scroll"><table className="ptable"><tbody>
+        <tr><th>부품</th><th>상태</th><th title="문이 여럿이면 그중 가장 높은 문의 값">6개월 안 고장 가능성</th><th>해당 문</th><th></th></tr>
+        {act.map(row)}
+        {showRest && rest.map(row)}
+      </tbody></table></div>
+      {rest.length > 0 && <button type="button" className="linkbtn" style={{ marginTop: 6 }} onClick={() => setShowRest(v => !v)}>
+        {showRest ? "낮음·기록 부족 부품 접기" : `낮음·기록 부족 부품 ${rest.length}종 보기`}</button>}
     </div>
   );
 }
 
-// 아래 "안전문 N-N" 칸(문 그림 + 부품 표). 문을 고르면 이 칸만 새로 받아 바꾼다(받는 동안엔 앞 문을 그대로)
-function DoorChip({ u, label, x, y, w }) {
-  if (!u) return null;
-  return <g className={"chip c-" + u.status} tabIndex={0} role="link" aria-label={u.part_name + " " + STATE[u.status][0]} {...keyClick(() => go({ name: "part", partId: u.part_id }))}>
-    <rect x={x} y={y} width={w} height="24" rx="5" /><text x={x + w / 2} y={y + 16} textAnchor="middle">{label}</text></g>;
+// 아래 "안전문 N-N" 칸(문 사진 + 부품 표). 문을 고르면 이 칸만 새로 받아 바꾼다(받는 동안엔 앞 문을 그대로)
+// 2026-12-18 그림 대신 실물 사진(모든 역 같은 사진 — 동해선 역별 정면 사진은 구하지 못함). 사진 위 부품 자리에 상태 색 표시,
+// 누르면 부품 상세. 모터·벨트·DCU 등은 위 기계함 덮개 안이라 사진엔 안 보여 대략의 자리에 둔다.
+// 사진: "Platform screen doors, 2011", Tom Page, CC BY-SA 2.0 (위키미디어 공용, 서울 지상역 정면) — 출처 표시는 사진 아래에 꼭 남긴다
+const PHOTO = { w: 1920, h: 1440, crop: [0, 110, 1920, 1330] };  // 원본 크기, 보여 줄 부분 [x, y, 너비, 높이](위 천장 철골은 자른다)
+const PHOTO_SPOTS = [  // [부품 코드, 이름, 사진 x, 사진 y] — 원본 사진 좌표(기계함 y 120~360, 문짝 x 485~1440, 바닥 y ~1290)
+  ["MOTOR", "모터", 240, 280], ["BELT", "벨트", 560, 280], ["ELOCK", "전자정", 962, 185], ["OCSENS", "개폐센서", 1360, 280], ["DCU", "DCU", 1700, 280],
+  ["HANGER", "행거", 720, 410],
+  ["OBST", "장애물센서", 962, 960], ["DDET", "검지센서", 1455, 700],
+  ["GUIDE", "가이드레일", 720, 1262],
+];
+function DoorPhoto({ d }) {
+  const [cx, cy, cw, ch] = PHOTO.crop, pc = (v, a, b) => ((v - a) / b * 100).toFixed(2) + "%";
+  return (
+    <figure className="doorfig">
+      <div className="psdphoto" style={{ aspectRatio: `${cw} / ${ch}` }} role="group" aria-label={`안전문 ${d.door.no} 사진과 부품 상태`}>
+        <img src={psdPhoto} alt="" style={{ width: (PHOTO.w / cw * 100) + "%", left: pc(0, cx, cw), top: pc(0, cy, ch) }} />
+        {PHOTO_SPOTS.map(([code, label, x, y]) => {
+          const u = d.units.find(z => z.part_type_code === code);
+          if (!u) return null;
+          return <button key={code} type="button" className={"hot c-" + u.status} style={{ left: pc(x, cx, cw), top: pc(y, cy, ch) }}
+            title={`${u.part_name} · ${STATE[u.status][0]} · 6개월 안 고장 가능성 ${pct(u.prob)} — 누르면 상세`} onClick={() => go({ name: "part", partId: u.part_id })}>
+            <i aria-hidden="true"></i>{label}</button>;
+        })}
+      </div>
+      <figcaption className="small muted">표시를 누르면 그 부품 상세 · 기계함 안 부품은 대략의 자리 · 사진(예시, 동해선 아님): Tom Page, <a href="https://commons.wikimedia.org/wiki/File:Platform_screen_doors,_2011.jpg" target="_blank" rel="noreferrer">CC BY-SA 2.0</a></figcaption>
+    </figure>
+  );
 }
 function DoorPanel({ doorId }) {
   const load = useLoad(() => api(`/api/doors/${doorId}`), [doorId]);
@@ -208,27 +233,12 @@ function DoorPanel({ doorId }) {
   const d = load.data;
   if (!d) return <div className="panel doorpanel"><p className="muted small">불러오는 중…</p></div>;
   const door = d.door;
-  const u = code => d.units.find(x => x.part_type_code === code);
-  const C = (code, label, x, y, w) => <DoorChip u={u(code)} label={label} x={x} y={y} w={w} />;
   return (
     <div className="panel doorpanel">
       <div className="psdhead"><h2>안전문 {door.no}</h2><span className="muted small">{door.side_label}</span></div>
       <RepeatNote d={d} />
       <div className="doorgrid">
-        <figure className="doorfig"><svg className="doorsvg" viewBox="0 0 360 250" role="img" aria-label={`안전문 ${door.no} 구조와 부품 상태`}>
-          <rect className="hdr" x="16" y="8" width="328" height="62" rx="6" />
-          <text className="hdrcap" x="24" y="22">기계함</text>
-          {C("MOTOR", "모터", 24, 32, 56)}{C("BELT", "벨트", 86, 32, 56)}{C("ELOCK", "전자정", 148, 32, 56)}{C("OCSENS", "개폐센서", 210, 32, 60)}{C("DCU", "DCU", 276, 32, 60)}
-          <rect className="rail" x="16" y="76" width="328" height="4" rx="2" />
-          {C("HANGER", "행거", 148, 84, 64)}
-          <rect className="fixed" x="16" y="112" width="72" height="122" />
-          <rect className="leaf" x="90" y="112" width="89" height="122" />
-          <rect className="leaf" x="181" y="112" width="89" height="122" />
-          <rect className="fixed" x="272" y="112" width="72" height="122" />
-          <line className="stripe" x1="96" x2="173" y1="168" y2="168" /><line className="stripe" x1="187" x2="264" y1="168" y2="168" />
-          <line className="floor" x1="8" x2="352" y1="238" y2="238" />
-          {C("OBST", "장애물센서", 20, 130, 64)}{C("DDET", "검지센서", 276, 130, 64)}{C("GUIDE", "가이드레일", 140, 206, 80)}
-        </svg></figure>
+        <DoorPhoto d={d} />
         <div className="doorparts"><div className="scroll"><table className="ptable"><tbody>
           <tr><th>부품</th><th>상태</th><th>6개월 안 고장 가능성</th><th title="지금 나이 / 이 역 평균 수명">나이 / 평균 수명</th></tr>
           {[...d.units].sort(byUrgency).map(x => <tr key={x.part_id} className="prow" {...goRow({ name: "part", partId: x.part_id })}><td><b>{x.part_name}</b> <span className="small muted">{(x.group || "").replace(" 장애", "")}</span></td>
@@ -301,10 +311,10 @@ function StationEquip({ parts }) {
   if (by.etc) { const p = place(L, R - L, by.etc), h = hOf(p.rows); svg.push(zone("etc", L, y, R - L, h, "그 밖", p)); y += h + GAP; }
   const worst = items.filter(it => it.x.status === "빨강" || it.x.status === "노랑").length;
   return (
-    <div className="panel">
-      <div className="headrow"><h3>역 장비</h3><span className="small muted">문에 달리지 않고 역·선로에 하나씩 있는 장비 {items.length}종{worst ? ` · 높음·보통 ${worst}종` : ""} · 아래 숫자는 6개월 안 고장 가능성 · 누르면 상세</span></div>
+    <div>
+      <h4 style={{ margin: "12px 0 4px" }}>역 장비</h4>
+      <p className="small muted" style={{ margin: "0 0 6px" }}>문에 달리지 않고 역·선로에 하나씩 있는 장비 {items.length}종{worst ? ` · 높음·보통 ${worst}종` : ""} · 아래 숫자는 6개월 안 고장 가능성 · 누르면 상세 · 자리는 장비 종류로 나눈 그림이라 실제 위치와 다를 수 있습니다.</p>
       <svg className="stsvg" viewBox={`0 0 ${W} ${y + 4}`} role="img" aria-label="역 장비 배치와 상태">{svg}</svg>
-      <p className="small muted" style={{ margin: "6px 0 0" }}>자리는 장비 종류로 나눈 그림이고, 실제 설치 위치와는 다를 수 있습니다.</p>
     </div>
   );
 }
@@ -327,7 +337,10 @@ export default function StationView({ view, nonce }) {
     const sid = (view.side && detail.sides[view.side]) ? view.side
       : (view.door && sideKeys.find(k => detail.sides[k].doors.some(d => d.id === view.door))) || sideKeys[0];
     const sideDoors = detail.sides[sid].doors;
-    const doorId = sideDoors.find(d => d.id === view.door) ? view.door : worstDoor(sideDoors).id;
+    // 문을 고르지 않았으면 이 선로에서 고장 가능성이 가장 높은 문을 펼친다 — 들어오자마자 문 사진이 보이게(2026-12-19 사용자 요청)
+    const picked = sideDoors.find(d => d.id === view.door);
+    const doorId = picked ? view.door
+      : ([...sideDoors].sort((a, b) => RANK[a.worst_status] - RANK[b.worst_status] || b.worst_prob - a.worst_prob)[0] || {}).id ?? null;
     const c = detail.counts;
     // 문·방향 고르기: 받은 데이터로 보이는 것만 바꾸고 주소는 쌓는다(뒤로 가기로 돌아올 수 있게, 스크롤은 그대로)
     const pick = (side, door) => pushView({ ...view, side, door, keep: true });
@@ -339,20 +352,12 @@ export default function StationView({ view, nonce }) {
           <Switcher stations={list.stations} st={st} />
           <div className="panel">
             <h2>{s.name}{s.aliases && s.aliases.length ? <> <span className="small muted">(옛 이름 {s.aliases.join(", ")})</span></> : null}</h2>
-            <div className="legend"><span className="small muted">6개월 안 고장 가능성 · 부품 수</span> <Pill s="빨강" /> {c.빨강}개 <Pill s="노랑" /> {c.노랑}개 <Pill s="초록" /> {c.초록}개 <span className={c.확인_필요 ? "" : "zero"}><Pill s="확인_필요" /> {c.확인_필요}개</span></div>
+            <div className="legend"><span className="small muted">6개월 안에 챙길 부품</span> <Pill s="빨강" /> {c.빨강}개 <Pill s="노랑" /> {c.노랑}개</div>
             {repDoors.length > 0 && <div className="repnote on" style={{ margin: 0 }}><b>↻ 반복 고장 의심 문 {repDoors.length}곳</b> — {repDoors.map((d, i) => <span key={d.id}>{i ? ", " : ""}<button className="linkbtn" style={{ padding: 0, fontWeight: 700 }} onClick={() => pick(d.side, d.id)}>{d.label}</button></span>)}
               <span className="small muted"> · 같은 역 다른 문보다 고장이 유난히 잦습니다. 누르면 그 문으로 갑니다.</span></div>}
             <div className="filters"><span className="small muted">{s.name}역 보고서</span><ReportBox fixedSt={s.id} /></div>
-            <details className="more"><summary className="small">역 정보 <span className="muted">{s.vendor ? s.vendor + " · " : ""}개통 {openLabel(s)} · 문 {sideKeys.length * 16}개</span></summary>
-              <dl className="kv"><dt>개통일</dt><dd>{openLabel(s)}</dd><dt>PSD 설치일</dt><dd>{fmtDateKR(s.psd_install_date)} <span className="small muted">(교체 기록이 없는 부품은 이날부터 셉니다)</span></dd>
-                <dt>날씨</dt><dd>가까운 기상 관측소 {s.aws_station}</dd>{s.vendor && <><dt>유지보수</dt><dd>{s.vendor}</dd></>}
-                <dt>문 수</dt><dd>선로마다 16개 · 선로 {sideKeys.length}개({sideKeys.map(k => detail.sides[k].label).join(", ")})</dd>
-                {STATION_INFO.filter(([k]) => s.info && s.info[k]).map(([k, l]) => <FragKV key={k} t={l}>{String(s.info[k])}</FragKV>)}
-                <dt>운행</dt><dd>방향마다 하루 약 {dailyTrips(s.service_interval_min)}회</dd></dl>
-              <EnvPanel env={detail.environment} />
-            </details>
           </div>
-          <PartSummary key={nonce} parts={detail.parts} stName={s.name} view={view} sides={detail.sides} />
+          <PartSummary key={nonce} parts={detail.parts} stName={s.name} view={view} />
           <div className="panel">
             <div className="psdhead"><h3>승강장 안전문</h3><div className="dirtabs" role="group" aria-label="선로 선택">{sideKeys.map(k =>
               <button key={k} className="dirtab" aria-pressed={k === sid} onClick={() => pick(k, undefined)}>{detail.sides[k].label}</button>)}</div></div>
@@ -362,9 +367,23 @@ export default function StationView({ view, nonce }) {
                   <span className="psd-head"></span><span className="psd-glass"><i></i><i></i></span>{d.repeat ? <span className="psd-no rep" title="반복 고장 의심">↻ {d.no}</span> : <span className="psd-no">{d.no}</span>}</button>)}
             </div></div>)}</div></div>
             <Legend checkN={c.확인_필요} extra={repDoors.length ? <><span className="repbadge">↻ 반복</span><span className="muted">반복 고장 의심</span></> : null} />
+            {!picked && doorId && <p className="small muted" style={{ margin: "6px 0 0" }}>고장 가능성이 가장 높은 문을 먼저 보여 줍니다 · 다른 문을 누르면 바뀝니다.</p>}
           </div>
-          <DoorPanel doorId={doorId} />
-          <StationEquip parts={detail.parts} />
+          {doorId && <DoorPanel doorId={doorId} />}
+          <div className="panel">
+            <details className="more"><summary><b>더 보기</b> <span className="small muted">문마다 전체 표 · 역 장비 · 역 정보</span></summary>
+              <h4 style={{ margin: "12px 0 4px" }}>문마다 전체 ({catalog.partTypes.reduce((n, p) => n + (detail.parts[p.code] ? detail.parts[p.code].total : 0), 0).toLocaleString()}개)</h4>
+              <AllParts parts={detail.parts} sides={detail.sides} stName={s.name} />
+              <StationEquip parts={detail.parts} />
+              <h4 style={{ margin: "12px 0 4px" }}>역 정보</h4>
+              <dl className="kv"><dt>개통일</dt><dd>{openLabel(s)}</dd><dt>PSD 설치일</dt><dd>{fmtDateKR(s.psd_install_date)} <span className="small muted">(교체 기록이 없는 부품은 이날부터 셉니다)</span></dd>
+                <dt>날씨</dt><dd>가까운 기상 관측소 {s.aws_station}</dd>{s.vendor && <><dt>유지보수</dt><dd>{s.vendor}</dd></>}
+                <dt>문 수</dt><dd>선로마다 16개 · 선로 {sideKeys.length}개({sideKeys.map(k => detail.sides[k].label).join(", ")})</dd>
+                {STATION_INFO.filter(([k]) => s.info && s.info[k]).map(([k, l]) => <FragKV key={k} t={l}>{String(s.info[k])}</FragKV>)}
+                <dt>운행</dt><dd>방향마다 하루 약 {dailyTrips(s.service_interval_min)}회</dd></dl>
+              <EnvPanel env={detail.environment} />
+            </details>
+          </div>
         </div></div>
       </section>
     );
