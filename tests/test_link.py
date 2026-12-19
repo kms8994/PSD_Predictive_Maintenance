@@ -216,7 +216,7 @@ def test_change_is_detected_compared_once_and_shown_as_alert(tmp_path, state_gua
     assert link.check_once(cmp) == {"action": "pending"}
     st = _status()
     assert (st["state"], st["alert"], st["summary"]["counts"]["new"]) == ("pending", "pending", 3)
-    assert _kinds(st)[0] == "detected" and "새 3 · 고친 0 · 엑셀에 없는 0" in st["events"][0]["message"]
+    assert _kinds(st)[0] == "detected" and "새 3 · 고친 0 · 지운 0" in st["events"][0]["message"]
 
     _write(p, b"rows+++", age=3)  # 고치지 않고 다시 저장만: 수정 시각은 바뀌어도 내용이 같으면 다시 비교·알림 안 함
     assert link.check_once(cmp) == {"action": "same_content"}
@@ -416,3 +416,66 @@ def test_link_api_waits_for_file_being_saved(tmp_path, state_guard, client):
     _write(p, _record_xlsx(), age=0)
     r = client.post("/api/link/preview", json={"path": str(p)})
     assert r.status_code == 409 and "저장" in r.json()["detail"]
+
+
+# ---------- 2026-12-19 절차 줄이기: 틀린 줄은 빼고, 엑셀에서 지운 줄은 같이 지우고, 연동과 반영을 한 번에 ----------
+
+
+def _rows_xlsx(*rows: dict) -> bytes:
+    from psd.excel_io import record_row, rows_to_excel_bytes
+
+    tag = uuid.uuid4().hex[:8]
+    base = dict(station="부전", reason="prev", unit_code="RF", action="reset")
+    return rows_to_excel_bytes([record_row(**{**base, "symptom_detail": f"절차 테스트 {tag} {i}", **r}) for i, r in enumerate(rows)])
+
+
+def _drop_batch(client, batch_id) -> None:
+    from psd.db import get_session
+    from psd.models import UploadBatch
+
+    assert client.post(f"/api/upload-batches/{batch_id}/undo").status_code == 200
+    db = get_session()
+    db.delete(db.get(UploadBatch, batch_id))
+    db.commit()
+    db.close()
+
+
+def test_link_set_with_apply_puts_good_rows_and_lists_bad_ones(tmp_path, state_guard, client):
+    """처음 연동: 파일 고르기 → 비교 → "연동하고 반영" 한 번. 틀린 줄(없는 역)만 빼고 들어간다."""
+    p = tmp_path / "장애이력.xlsx"
+    _write(p, _rows_xlsx(dict(day=date(2026, 11, 2)), dict(day=date(2026, 11, 3), station="없는역")))
+    pv = client.post("/api/link/preview", json={"path": str(p)}).json()
+    assert pv["error"] is None
+    assert (pv["result"]["counts"]["new"], pv["result"]["bad_count"]) == (1, 1) and "없는역" in pv["result"]["bad_rows"][0]
+
+    st = client.post("/api/link", json={"path": str(p), "hash": pv["hash"], "set_by": "테스트", "apply": True}).json()
+    batch_id = st["applied"]["batch_id"]
+    try:
+        assert batch_id and st["applied"]["inserted"] == 1
+        now = client.get("/api/link").json()
+        assert (now["state"], now["alert"], now["applied_batch_id"], now["summary"]["bad_count"]) == ("applied", None, batch_id, 1)
+    finally:
+        if batch_id:
+            _drop_batch(client, batch_id)
+
+
+def test_rows_removed_from_excel_are_deleted_unless_bad_rows_or_too_many(client):
+    days = [date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 4)]
+    tag = dict(symptom_detail=f"지우기 테스트 {uuid.uuid4().hex[:8]}")
+    rows = [dict(day=d, **tag) for d in days]
+    files = lambda *rs: {"file": ("장애이력.xlsx", _rows_xlsx(*rs), "application/octet-stream")}  # noqa: E731
+    # 같은 symptom_detail이어야 "같은 기록"이라 _rows_xlsx의 번호를 덮어쓴다
+    res = client.post("/api/replacement-records/sync", files=files(*rows)).json()
+    batch_id = res["batch_id"]
+    try:
+        assert res["inserted"] == 3
+        r = client.post("/api/replacement-records/compare", files=files(rows[0], rows[2])).json()  # 가운데 줄을 지움
+        assert (r["counts"]["missing"], r["delete_missing"], r["deleted"]) == (1, True, 1)
+        r = client.post("/api/replacement-records/compare", files=files(rows[0], rows[2], dict(day=days[1], station="없는역"))).json()
+        assert (r["bad_count"], r["delete_held"], r["delete_missing"], r["deleted"]) == (1, True, False, 0)  # 오타 난 줄일 수 있음
+        r = client.post("/api/replacement-records/compare", data={"delete_missing": "true"},
+                        files=files(rows[0], rows[2], dict(day=days[1], station="없는역"))).json()
+        assert r["deleted"] == 1  # 사람이 지우기를 고르면 지운다
+    finally:
+        if batch_id:
+            _drop_batch(client, batch_id)

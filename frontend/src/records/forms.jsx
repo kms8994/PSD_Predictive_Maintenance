@@ -82,7 +82,7 @@ export function UploadForm({ linked, openDefault, who, setWho, onCompared, onPic
     e.preventDefault();
     if (!picked) { setErr("엑셀 파일을 먼저 고르세요."); return; }
     setErr(null); setBusy(true);
-    try { await compare(false); } catch (ex) { setErr(ex.message); onPicked(); }
+    try { await compare(null); } catch (ex) { setErr(ex.message); onPicked(); }
     setBusy(false);
   };
 
@@ -104,10 +104,10 @@ export function UploadForm({ linked, openDefault, who, setWho, onCompared, onPic
         <li>조치사항: <b>교체</b>(주요 부품) · <b>단순교체</b>(부속 부품) · <b>수리</b> · <b>조정</b> · <b>리셋</b> · <b>기타</b>. 장애형태(장애/보수/예방보수)는 조치사항으로 정해집니다 — 규칙과 다르게 적혀 있으면 받되 경고로 알려 줍니다.</li>
         <li>교체주기 계산에서는 <b>사후조치</b>를 고장 한 번으로 셉니다. 설치일(새 수명 시작)은 <b>교체</b>일 때만 바뀌고, 단순교체·수리·조정·리셋·기타는 부품이 새것이 되지 않습니다.</li>
         <li>기록에 처음 나온 부본선(상부본선·하부본선)은 그 선로의 문을 자동으로 만듭니다. 본부·PSD설치·설치년도·업체 칸은 역 정보로 저장합니다.</li>
-        <li>잘못 적은 기록은 엑셀에서 고치거나 지운 뒤 다시 올립니다.</li>
+        <li>잘못 적은 기록은 엑셀에서 고치거나 지운 뒤 다시 올립니다. 엑셀에서 지운 줄은 프로그램에서도 지웁니다.</li>
         <li>비교는 파일에 나온 역들의, 파일의 가장 이른 날짜~가장 늦은 날짜 사이 기록하고만 합니다. 누적 파일이면 전체, 한 달 파일이면 그 달만 봅니다.
           한 달 파일에 옛날 기록을 고친 줄을 섞으면 범위가 그 날짜까지 넓어지니, 옛날 기록은 누적 파일에서 고쳐 올리세요.</li>
-        <li>한 행이라도 틀리면 아무것도 저장하지 않고, 틀린 행을 모두 알려 줍니다.</li></ul></details>
+        <li>틀린 줄은 빼고 나머지를 넣으며, 뺀 줄은 몇 행인지 알려 줍니다.</li></ul></details>
       <label className="small muted">올리는 사람 <input type="text" value={who} onChange={e => setWho(e.target.value)} maxLength={50} placeholder="이름(선택) — 업로드 이력에 남습니다" style={{ minWidth: 240 }} /></label>
       {err && <p className="err">{err}</p>}
       <button className="btn" type="submit" disabled={busy}>{busy ? "비교하는 중..." : "비교하기"}</button>

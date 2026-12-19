@@ -6,7 +6,7 @@ import { Pill, Loaded, useLoad, goRow, tip } from "../ui.jsx";
 import { xr } from "./AnalysisView.jsx";
 
 const MODEL_STATUS = { active: ["사용 중", "s-green"], rejected: ["보류", "s-amber"], retired: ["이전", "s-check"] };
-const TRIGGER = { upload: "기록 업로드", undo: "업로드 되돌리기", manual: "직접 다시 학습", script: "스크립트", pretrained: "데스크탑 사전 학습" };
+const TRIGGER = { consent: "담당자 동의", upload: "기록 업로드", undo: "업로드 되돌리기", manual: "직접 다시 학습", script: "스크립트", pretrained: "데스크탑 사전 학습" };
 export function riskFactors(f) {
   return [f.fails_total ? `고장 ${f.fails_total}건(전체 교체 뒤 ${f.fails_since_full}건)` : "고장 기록 없음",
     f.fails_total ? `마지막 고장 ${f.yrs_since_fail.toFixed(1)}년 전` : "",
@@ -232,16 +232,6 @@ function WeatherSens({ ws, view }) {
   );
 }
 
-function Retrain({ running, view }) {
-  const [busy, setBusy] = useState(false);
-  const click = async () => {
-    setBusy(true);
-    try { await apiPost("/api/risk-models/retrain?force=true", {}); toast("다시 학습을 시작했습니다. 30초쯤 뒤 이 화면을 다시 여세요."); setTimeout(() => reopen(view), 1500); }
-    catch (ex) { toast(ex.message); setBusy(false); }
-  };
-  return <button className="btn ghost" type="button" disabled={running || busy} onClick={click}>{busy ? "학습 시작함" : "지금 다시 학습"}</button>;
-}
-
 export default function ModelView({ view, nonce }) {
   const load = useLoad(() => Promise.all([api("/api/risk-models"), api("/api/virtual-field"),
     api("/api/risk?limit=200" + (view.ast ? "&station_id=" + view.ast : "")).catch(() => ({ model: null, parts: [] })), api("/api/stations"),
@@ -272,10 +262,10 @@ export default function ModelView({ view, nonce }) {
               <tr><td>기준: 수명을 많이 쓴 순</td><td className="num">{sc(a.metrics.baseline, "auc")}</td><td className="num">{sc(a.metrics.baseline)}</td></tr></tbody></table></div>
             {isPre(a) && a.metrics.champion && <p className="small muted">* 그때 쓰던 모델은 이 검증 기간을 학습에 써서 점수가 높게 나옵니다(참고용). 이 모델은 앱 기록을 한 번도 안 본 채로 맞힌 점수라, 처음 보는 현장에서의 성능에 더 가깝습니다.</p>}
             <details className="more"><summary>모델이 많이 보는 것</summary><ul className="small" style={{ margin: 0, paddingLeft: 20 }}>{a.importance.map(([n, v]) => <li key={n}>{n} <span className="muted">(빼면 AUC {v.toFixed(3)} 떨어짐)</span></li>)}</ul></details>
-          </div> : <div className="panel"><h2>AI 모델 없음</h2><p className="small muted">아직 학습한 모델이 없습니다. 아래 "지금 다시 학습"을 누르거나 <code>python scripts/train_risk_model.py</code>를 실행하세요.</p></div>}
+          </div> : <div className="panel"><h2>AI 모델 없음</h2><p className="small muted">아직 학습한 모델이 없습니다. 점검 탭 맨 위 알림에서 학습하세요(고장 기록이 충분히 쌓이면 뜹니다).</p></div>}
           <div className="panel">
-            <div className="headrow"><h3>학습 이력</h3><Retrain running={rt.running} view={view} /></div>
-            <p className="small muted">정비기록을 올리거나 되돌리면 자동으로 다시 학습합니다. 새 모델과 지금 모델을 <b>둘 다 학습 때 못 본 최근 기간</b>으로 맞혀 보고, 새 모델이 지지 않을 때만 바꿉니다(AUC 0.005 이내는 같은 것으로 봄). 기록이 그대로면 학습하지 않습니다.</p>
+            <div className="headrow"><h3>학습 이력</h3></div>
+            <p className="small muted">학습은 한 달에 한 번, 점검 탭 맨 위 알림에서 담당자가 동의할 때만 합니다. 새 모델과 지금 모델을 <b>둘 다 학습 때 못 본 최근 기간</b>으로 맞혀 보고, 새 모델이 지지 않을 때만 바꿉니다(AUC 0.005 이내는 같은 것으로 봄). 기록이 그대로면 학습하지 않습니다.</p>
             {d.models.length ? <div className="scroll"><table><tbody><tr><th>버전</th><th>학습</th><th>계기</th><th>기록</th><th>새 모델 AUC</th><th>그때 모델 AUC</th><th>결과</th><th>이유</th></tr>
               {d.models.map(m => <tr key={m.version} className={m.status === "active" ? undefined : "muted"}><td className="num">v{m.version}</td><td className="num small">{String(m.trained_at).replace("T", " ").slice(0, 16)}</td><td className="small">{TRIGGER[m.trigger] || m.trigger}</td><td className="num small">{isPre(m) ? "앱 기록 안 봄" : "~" + dotDate(m.data_end)}</td>
                 <td className="num">{sc(m.metrics.challenger, "auc")}</td><td className="num">{sc(m.metrics.champion, "auc")}{isPre(m) && m.metrics.champion && <> <span className="muted" title="그때 모델은 검증 기간을 학습에 써서 점수가 높게 나옴">(참고)</span></>}</td>

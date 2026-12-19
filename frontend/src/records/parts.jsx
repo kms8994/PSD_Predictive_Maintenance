@@ -149,8 +149,14 @@ export function ComparePanel({ r, o }) {
           </div>
         </div>
         {o.head}
-        <div className="stchg"><span>새 기록 <b>{n0(c.new)}</b>건</span><span>고친 기록 <b>{n0(c.changed)}</b>건</span><span>엑셀에 없는 기록 <b>{n0(c.missing)}</b>건</span><span className="muted">그대로 {n0(c.same)}건</span></div>
+        <div className="stchg"><span>새 기록 <b>{n0(c.new)}</b>건</span><span>고친 기록 <b>{n0(c.changed)}</b>건</span><span>지운 기록 <b>{n0(c.missing)}</b>건</span>{r.bad_count > 0 && <span className="err">틀린 줄 <b>{n0(r.bad_count)}</b>개</span>}<span className="muted">그대로 {n0(c.same)}건</span></div>
         {nothing && !c.missing && <p className="small muted">이미 반영된 파일입니다.</p>}
+        {r.bad_count > 0 && <div className="panel" style={{ padding: 12, borderColor: "var(--red)" }}>
+          <b>틀린 줄 {n0(r.bad_count)}개는 빼고 반영합니다</b> <span className="small muted">엑셀에서 고쳐 저장하면 다음에 들어갑니다</span>
+          <ul className="small" style={{ margin: "4px 0 0", paddingLeft: 20 }}>{r.bad_rows.slice(0, 10).map((x, i) => <li key={i}>{x}</li>)}</ul>
+          {r.bad_rows.length > 10 && <details className="more"><summary className="small">나머지 {n0(r.bad_count - 10)}개 보기</summary>
+            <ul className="small" style={{ margin: 0, paddingLeft: 20 }}>{r.bad_rows.slice(10).map((x, i) => <li key={i}>{x}</li>)}</ul><MoreNote shown={r.bad_rows.length} total={r.bad_count} /></details>}
+        </div>}
         {notes.map(t => <p key={t} className="small">{t}</p>)}
         {r.warning_count > 0 && <details className="more"><summary className="small">확인할 것 {n0(r.warning_count)}건 — 받았지만 양식 규칙과 다른 줄</summary>
           <ul className="small muted" style={{ margin: 0, paddingLeft: 20 }}>{r.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul><MoreNote shown={r.warnings.length} total={r.warning_count} /></details>}
@@ -158,10 +164,13 @@ export function ComparePanel({ r, o }) {
         {c.changed > 0 && <details className="more" open><summary>고친 기록 {n0(c.changed)}건 (같은 역·문·날짜, 사유·조치·부품이 다름)</summary>
           <div className="scroll"><table><tbody><tr><th>작업일</th><th>역</th><th>위치</th><th>지금</th><th>엑셀</th></tr><ChangedRows list={r.changed} /></tbody></table></div><MoreNote shown={r.changed.length} total={c.changed} /></details>}
         {c.missing > 0 && <div className="panel" style={{ padding: 12, borderColor: r.missing_warn ? "var(--red)" : "var(--line)" }}>
-          <b>엑셀에 없는 기록 {n0(c.missing)}건</b>
-          <p className={"small " + (r.missing_warn ? "err" : "muted")} style={{ margin: 0 }}>{r.missing_warn ? `꽤 많습니다. 다른 역·기간의 파일을 고른 건 아닌지, 엑셀 ${r.scope.from_row}행(${dotDate(r.scope.from)})처럼 동떨어진 날짜 한 줄 때문에 범위가 넓어진 건 아닌지 확인하세요. ` : ""}비교 범위 안에 있는데 이 엑셀에는 없는 기록입니다. 엑셀에서 지운 기록이 맞을 때만 지우세요.</p>
+          <b>엑셀에서 지운 기록 {n0(c.missing)}건 — {r.delete_missing ? "같이 지웁니다" : "이번엔 지우지 않습니다"}</b>
+          <p className={"small " + (r.missing_warn ? "err" : "muted")} style={{ margin: 0 }}>{r.missing_warn
+            ? `꽤 많습니다. 다른 파일을 고른 건 아닌지, 엑셀 ${r.scope.from_row}행(${dotDate(r.scope.from)})처럼 동떨어진 날짜 한 줄 때문에 범위가 넓어진 건 아닌지 확인하세요.`
+            : r.delete_held ? "틀린 줄이 있어서 그 줄을 고치는 중일 수 있습니다. 틀린 줄을 고치면 지웁니다."
+            : "비교 범위 안에 있는데 엑셀에는 없는 기록입니다."}</p>
           <details className="more"><summary>{n0(c.missing)}건 보기</summary><RecTable records={r.missing} /><MoreNote shown={r.missing.length} total={c.missing} /></details>
-          {!o.noDelete && <label className="small"><input type="checkbox" checked={!!r.delete_missing} disabled={delBusy} onChange={toggleDel} /> 이 {n0(c.missing)}건을 지웁니다</label>}
+          {!o.noDelete && o.onRecompare && <label className="small"><input type="checkbox" checked={!!r.delete_missing} disabled={delBusy} onChange={toggleDel} /> 이 {n0(c.missing)}건을 지웁니다</label>}
         </div>}
       </div>
       {r.changes.length > 0 && <ResultPanel r={{ kind: "compare", ...r }} />}
@@ -173,8 +182,8 @@ export function LinkErrorPanel({ r, head, extra, onClose }) {
   const e = r.error;
   return (
     <div className="panel result" style={{ borderColor: "var(--red)" }}>
-      <div className="resulthead"><div><h2>틀린 줄이 있어 반영할 수 없습니다</h2>
-        <p className="small muted" style={{ margin: 0 }}>한 줄이라도 틀리면 아무것도 저장하지 않습니다. 엑셀에서 고쳐 저장하면 서버가 다시 비교합니다.</p></div>
+      <div className="resulthead"><div><h2>파일을 읽지 못해 반영할 수 없습니다</h2>
+        <p className="small muted" style={{ margin: 0 }}>읽을 수 있는 줄이 없거나 양식이 다릅니다. 엑셀에서 고쳐 저장하면 다시 비교합니다.</p></div>
         <div className="filters">{extra}<button className="linkbtn" type="button" onClick={onClose}>닫기</button></div></div>
       {head}
       <p className="err" style={{ margin: 0 }}>{e.message}</p>

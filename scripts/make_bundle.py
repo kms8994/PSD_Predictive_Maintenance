@@ -105,6 +105,25 @@ def copy_app() -> None:
         say("[주의] data/private/장애분류.json이 없어 예시 분류표로 돕니다")
 
 
+def copy_pretrained() -> None:
+    """더미로 미리 학습한 위험도 모델(models/pretrained, 이 분류표와 맞는 가장 최근 것)을 넣는다 — 담당 부서가 첫 학습 때
+    "이어서"를 고르면 이 모델에 현장 기록을 더해 학습한다(2026-12-19, psd/risk.py ContinuedModel)."""
+    sys.path.insert(0, str(ROOT))
+    from psd import risk
+
+    found = risk.find_pretrained()
+    if not found:
+        say("[주의] models/pretrained에 이 분류표와 맞는 사전 학습 모델이 없어 첫 학습 때 '이어서'를 고를 수 없습니다 "
+            "— python scripts/pretrain_risk_model.py --lines 20 --jobs 8")
+        return
+    path, meta = found
+    dst = PROG / "models" / "pretrained"
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in (path, path.with_suffix(".json")):
+        shutil.copy2(f, dst / f.name)
+    say(f"사전 학습 모델: {path.name} (가상 노선 {meta['lines']}벌)")
+
+
 def build_demo_db() -> None:
     """시연용 DB를 제출본의 파이썬으로 미리 만든다(받는 쪽에서 기다리지 않게 + 제출본 파이썬이 실제로 도는지 확인)."""
     say("시연용 DB 만들기(제출본 파이썬으로)")
@@ -171,6 +190,7 @@ def main() -> None:
     OUT.mkdir(parents=True)
     copy_python()
     copy_app()
+    copy_pretrained()
     build_demo_db()
     clean_pycache()
     precompile()

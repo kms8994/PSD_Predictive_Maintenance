@@ -13,6 +13,8 @@ psd/calibrate.py(베이지안 와이블)는 역 x 장애부위(소분류)마다 
 검증: 시간으로 나눈다 — 최근 스냅샷은 숨겨 두고, 그보다 6개월 이상 앞선 스냅샷으로만 학습해 맞혀 본다
 (같은 고장이 학습 라벨과 검증 라벨에 함께 들어가지 않게). 비교 기준은 "수명을 얼마나 썼나"(가상 나이 / 공식 주기) 순서.
 재학습(retrain): 기록이 바뀌면 새 모델을 학습해 지금 모델과 같은 새 기간으로 겨루고, 지지 않을 때만 바꾼다(아래).
+2026-12-19: 재학습은 **한 달에 한 번, 담당자가 동의했을 때만**(retrain_offer). 첫 학습 때 담당자가 방식을 한 번 고른다 —
+"처음부터"(현장 기록만) 또는 "이어서"(더미로 미리 학습한 모델의 판단을 칸 하나로 넣고 현장 기록으로 고쳐 나감, ContinuedModel).
 
 더미 데이터로 잰 점수는 "시뮬레이터 가정이 맞다면"의 성능이다 — 실제 현장 성능처럼 말하지 않는다.
 """
@@ -285,9 +287,37 @@ def label_complete_snapshots(data_end: date) -> list[date]:
     return months(min(PSD_START.values()) + timedelta(days=180), data_end - timedelta(days=HORIZON_DAYS))
 
 
-def fit(fb: FeatureBuilder, snaps: list[date]):
+from sklearn.base import BaseEstimator, ClassifierMixin  # noqa: E402
+
+
+class ContinuedModel(ClassifierMixin, BaseEstimator):
+    """더미(가상 노선)로 미리 학습한 모델 위에 현장 기록을 더 배우는 모델 (2026-12-19, 담당자가 "이어서"를 골랐을 때).
+
+    사전 학습 모델이 내는 판단(로짓)을 특징 하나로 더해 새 모델(new_model)을 현장 기록으로 학습한다. 기록이 적을 땐 새 모델이
+    그 판단에 기대고, 쌓일수록 현장 기록에서 배운 대로 고친다. (그래디언트 부스팅의 warm_start는 같은 데이터에서만 맞아서 쓰지 않음.)
+    사전 학습 모델은 바뀌지 않는다 — 매달 학습해도 늘 같은 출발점 + 그때까지의 전체 현장 기록이다."""
+
+    def __init__(self, base=None):
+        self.base = base
+
+    def _aug(self, X):
+        p = np.clip(self.base.predict_proba(X)[:, 1], 1e-6, 1 - 1e-6)
+        return np.column_stack([X, np.log(p / (1 - p))])
+
+    def fit(self, X, y):
+        self.head_ = new_model().fit(self._aug(X), y)
+        self.classes_ = self.head_.classes_
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def predict_proba(self, X):
+        return self.head_.predict_proba(self._aug(X))
+
+
+def fit(fb: FeatureBuilder, snaps: list[date], base=None):
     X, y, _ = fb.dataset(snaps)
-    return new_model().fit(X, y), len(y)
+    m = ContinuedModel(base) if base is not None else new_model()
+    return m.fit(X, y), len(y)
 
 
 def score_on(model, fb: FeatureBuilder, snaps: list[date]) -> dict:
@@ -325,8 +355,8 @@ def decide(challenger: dict, baseline: dict, champion: dict | None, has_champion
     return False, f"새 모델 AUC {c:.3f} < 지금 모델 {champion['auc']:.3f}(같은 새 기간) - 지금 모델 유지"
 
 
-def run_retrain(fb: FeatureBuilder, champion: dict | None) -> dict:
-    """DB 없이 도는 핵심. champion = {"model", "last_train_snapshot"} 또는 None.
+def run_retrain(fb: FeatureBuilder, champion: dict | None, pre=None) -> dict:
+    """DB 없이 도는 핵심. champion = {"model", "last_train_snapshot"} 또는 None. pre = 사전 학습 모델(이어서 학습할 때).
     돌려주는 dict: accept, reason, model(전체로 다시 학습한 판), 점수들."""
     from sklearn.inspection import permutation_importance
 
@@ -335,7 +365,7 @@ def run_retrain(fb: FeatureBuilder, champion: dict | None) -> dict:
     fresh = [t for t in snaps if champion and t > champion["last_train_snapshot"]]
     holdout = (fresh or snaps)[-VAL_MONTHS:]
     train = [t for t in snaps if t + timedelta(days=HORIZON_DAYS) <= holdout[0]]
-    val_model, _ = fit(fb, train)
+    val_model, _ = fit(fb, train, pre)
     ch = score_on(val_model, fb, holdout)
     base = baseline_on(fb, holdout)
     champ = score_on(champion["model"], fb, holdout) if champion and fresh else None
@@ -344,7 +374,7 @@ def run_retrain(fb: FeatureBuilder, champion: dict | None) -> dict:
     Xh, yh, _ = fb.dataset(holdout)
     imp = permutation_importance(val_model, Xh, yh, scoring="roc_auc", n_repeats=3, random_state=0)
     importance = sorted(((FEATURES[i][1], float(imp.importances_mean[i])) for i in range(len(FEATURES))), key=lambda x: -x[1])
-    final, rows = fit(fb, snaps)
+    final, rows = fit(fb, snaps, pre)
     return {"accept": accept, "reason": reason, "model": final, "data_end": data_end, "last_train_snapshot": snaps[-1],
             "train_rows": rows, "importance": importance,
             "metrics": {"holdout": [holdout[0].isoformat(), holdout[-1].isoformat()], "holdout_is_new": bool(fresh),
@@ -385,9 +415,10 @@ def load_model(model_id: int):
     return _loaded[model_id]
 
 
-def retrain(session, trigger: str, force: bool = False) -> dict:
+def retrain(session, trigger: str, force: bool = False, base=None, who: str = "") -> dict:
     """새 모델을 학습해 지금 모델과 비교하고, 결과를 risk_models에 1줄 남긴다(커밋까지 한다).
-    기록이 지난 학습 때와 같으면(force가 아니면) 학습하지 않고 {"skipped": True}."""
+    기록이 지난 학습 때와 같으면(force가 아니면) 학습하지 않고 {"skipped": True}.
+    base = 사전 학습 모델(담당자가 "이어서"를 골랐을 때, ContinuedModel). who = 이유 맨 앞에 붙일 말(누가 동의했는지 등)."""
     from sqlalchemy import select
 
     from psd.models import RiskModel
@@ -410,10 +441,10 @@ def retrain(session, trigger: str, force: bool = False) -> dict:
         elif m is not None:
             # 업로드를 되돌려 지금 모델이 이제 없는 기록까지 보고 학습한 상태 — 겨룰 상대로 쓰지 않고 새로 세운다
             note = f"v{champ_row.id}가 되돌린 기록(~{champ_row.data_end})까지 보고 학습해 새로 세움. "
-    r = run_retrain(fb, champion)
-    r["reason"] = note + r["reason"]
+    r = run_retrain(fb, champion, base)
     if note and r["accept"] is False and "최소 기준" not in r["reason"] and "기준 방법" not in r["reason"]:
         r["accept"] = True
+    r["reason"] = who + note + r["reason"]
 
     row = RiskModel(trained_at=datetime.now().replace(microsecond=0), trigger=trigger, data_key=key, data_end=r["data_end"],
                     last_train_snapshot=r["last_train_snapshot"], train_rows=r["train_rows"],
@@ -461,3 +492,85 @@ def predict_all(session, today: date | None = None) -> dict[int, dict] | None:
             for i, p in enumerate(live)
         })
     return _pred_cache["map"]
+
+
+# ---------- 월 1회 · 담당자 동의 학습 (2026-12-19) ----------
+# 기록을 반영할 때마다 다시 학습하던 것을 끊었다. 한 달에 한 번, 기록이 지난 학습 뒤 바뀌었고 학습할 만큼 쌓였을 때
+# 첫 화면에 "학습할까요?"를 띄우고, 담당자가 동의해야 학습한다. 첫 학습 때 방식(처음부터 / 이어서)을 한 번 고른다.
+MIN_FAILURES = 50  # 사후조치 고장이 이만큼은 있어야 학습을 권한다(더 적으면 모델이 배울 고장이 없다)
+PRETRAINED_DIR = ROOT / "models" / "pretrained"
+MODES = {"scratch": "처음부터 — 담당 부서 기록만으로 학습", "continue": "이어서 — 더미로 미리 학습한 모델에 담당 부서 기록을 더해 학습"}
+
+
+def taxonomy_key() -> str:
+    """분류표가 같은지 확인하는 짧은 값: 소분류 코드·이름 순서(scripts/pretrain_risk_model.py와 같은 값)."""
+    import hashlib
+    import json
+
+    return hashlib.sha1(json.dumps([(p["code"], p["name"]) for p in PART_TYPES], ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def pretrained_problems(meta: dict) -> list[str]:
+    """사전 학습 파일이 이 앱(분류표·특징·scikit-learn)과 맞는지. 맞으면 []."""
+    import sklearn
+
+    out = []
+    if meta.get("kind") != "psd-risk-pretrained":
+        out.append("scripts/pretrain_risk_model.py가 만든 파일이 아님")
+    elif meta.get("unit_codes") != PART_CODES or meta.get("taxonomy_key") != taxonomy_key():
+        out.append("분류표가 다름")
+    elif meta.get("features") != FEATURE_NAMES:
+        out.append("특징 목록이 다름")
+    elif meta.get("sklearn") != sklearn.__version__:
+        out.append(f"scikit-learn 버전이 다름({meta.get('sklearn')} / {sklearn.__version__})")
+    return out
+
+
+def find_pretrained() -> tuple[Path, dict] | None:
+    """models/pretrained/에서 이 앱과 맞는 가장 최근 사전 학습 파일(경로, 요약). 없으면 None. 모델은 읽지 않는다(.json만)."""
+    import json
+
+    best = None
+    for js in sorted(PRETRAINED_DIR.glob("risk_pretrained_*.json")):
+        jl = js.with_suffix(".joblib")
+        try:
+            meta = json.loads(js.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if jl.exists() and not pretrained_problems(meta) and (best is None or meta["created_at"] > best[1]["created_at"]):
+            best = (jl, meta)
+    return best
+
+
+def load_pretrained(path: Path):
+    import joblib
+
+    b = joblib.load(path)
+    if not isinstance(b, dict) or pretrained_problems(b.get("meta", {})):
+        raise ValueError(f"{path.name}: 이 앱과 맞지 않는 사전 학습 파일")
+    return b["model"]
+
+
+def retrain_offer(session, today: date | None = None) -> dict:
+    """지금 학습을 권할지. {"can", "why", "last_trained_at", "failures", "next_from"}."""
+    from sqlalchemy import func, select
+
+    from psd.models import ReplacementRecord, RiskModel
+
+    today = today or date.today()
+    month_start = today.replace(day=1)
+    next_month = (month_start + timedelta(days=32)).replace(day=1)
+    last = session.execute(select(RiskModel).where(RiskModel.trigger != "pretrained").order_by(RiskModel.id.desc())).scalars().first()
+    fails = session.scalar(select(func.count(ReplacementRecord.id)).where(ReplacementRecord.reason == "fail")) or 0
+    out = {"can": False, "why": "", "last_trained_at": last.trained_at if last else None, "failures": fails, "next_from": None}
+    if last is not None and last.trained_at.date() >= month_start:
+        out.update(why="이번 달에 이미 학습했습니다", next_from=next_month)
+    elif fails < MIN_FAILURES:
+        out["why"] = f"고장 기록이 {fails}건이라 아직 적습니다({MIN_FAILURES}건부터)"
+    elif last is not None and last.data_key == data_key(session):
+        out["why"] = "지난 학습 뒤 기록이 바뀌지 않았습니다"
+    elif len(label_complete_snapshots(FeatureBuilder.load(session).data_end())) < VAL_MONTHS + 7:
+        out["why"] = "기록 기간이 짧아 아직 학습할 수 없습니다(1년 반 이상 필요)"
+    else:
+        out.update(can=True, why="새로 쌓인 기록으로 다시 학습할 수 있습니다")
+    return out

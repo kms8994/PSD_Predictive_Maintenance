@@ -244,7 +244,7 @@ def exclusive(timeout: float | None = None):
 
 
 def counts_text(c: dict) -> str:
-    return f"새 {c['new']} · 고친 {c['changed']} · 엑셀에 없는 {c['missing']}"
+    return f"새 {c['new']} · 고친 {c['changed']} · 지운 {c['missing']}"
 
 
 def has_changes(result: dict) -> bool:
@@ -255,7 +255,8 @@ def has_changes(result: dict) -> bool:
 def _summary(result: dict) -> dict:
     sc = result["scope"]
     return {"file": result["file"], "counts": result["counts"], "warning_count": result["warning_count"],
-            "missing_warn": result["missing_warn"],
+            "missing_warn": result["missing_warn"], "delete_missing": result.get("delete_missing"),
+            "delete_held": result.get("delete_held", False), "bad_count": result.get("bad_count", 0),
             "scope": {"from": str(sc["from"]), "to": str(sc["to"]), "stations": sc["stations"]}}
 
 

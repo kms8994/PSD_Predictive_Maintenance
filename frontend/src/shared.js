@@ -19,7 +19,7 @@ export async function apiPost(path, body) {
 }
 export async function apiUpload(path, file, fields = {}) {
   const fd = new FormData(); fd.append("file", file);
-  Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+  Object.entries(fields).forEach(([k, v]) => { if (v != null) fd.append(k, v); });  // null = 서버가 정함(지우기 등)
   const r = await fetch(path, { method: "POST", body: fd });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {

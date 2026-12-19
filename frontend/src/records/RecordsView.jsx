@@ -32,7 +32,7 @@ export default function RecordsView({ view, nonce: renderId }) {
   const [who, setWho] = useState(() => rememberWho("") || "");
   const lkLive = useLink();
   const lkcmpRef = useRef(null), cmpRef = useRef(null), lkboxRef = useRef(null);
-  const linkShown = useRef(null), linkShownDel = useRef(false), linkSeq = useRef(0), cmpKey = useRef(0);
+  const linkShown = useRef(null), linkShownDel = useRef(null), linkSeq = useRef(0), cmpKey = useRef(0);
   const [retry, setRetry] = useState(0);
 
   // 화면 이동(go)마다 다시 받는다 — 옛 화면과 같게
@@ -58,7 +58,8 @@ export default function RecordsView({ view, nonce: renderId }) {
   const finishApply = res => { lastResult = { kind: "upload", ...res }; setResult(lastResult); setCmp(null); go({ name: "records" }); };
 
   // ---------- 연동 파일: 지금 내용을 비교해 보여 주고, 사람이 "반영하기"를 누르면 그 내용(hash)만 넣는다 ----------
-  async function openLinkCompare(del = false, note = "") {
+  // del: null = 서버가 정함(엑셀에서 지운 줄은 같이 지움, 2026-12-19), true/false = 사람이 체크로 고름
+  async function openLinkCompare(del = null, note = "") {
     const seq = ++linkSeq.current;
     linkShown.current = null;
     showCmp({ where: "link", loading: true }, lkcmpRef);
@@ -94,24 +95,25 @@ export default function RecordsView({ view, nonce: renderId }) {
     });
   }
 
-  // 연동할(바꿀) 파일을 먼저 비교해 보여 주고, 확인하면 연동 파일로 정한다(기록은 아직 안 넣음)
+  // 연동할(바꿀) 파일을 비교해 보여 주고, 확인하면 연동과 반영을 한 번에 한다(2026-12-19 — 예전엔 연동 → 비교 → 반영 세 번)
   async function previewLink(path) {
     linkShown.current = null;
     const r = await apiJson("/api/link/preview", "POST", { path });
     const cur = lk && lk.path;
-    const label = cur ? "이 파일로 바꾸기" : "이 파일로 연동하기";
     const head = <>
       <p className="small" style={{ margin: 0, wordBreak: "break-all" }}><b>{r.path}</b> · 파일 수정 {fmtTime(r.modified)}{r.excel_open ? " · Excel에서 열려 있음" : ""}</p>
-      {cur && cur !== r.path && <p className="small" style={{ margin: 0, wordBreak: "break-all" }}>지금 연동 파일 <span className="muted">{cur}</span> 대신 이 파일을 봅니다.</p>}
-      <p className="small muted" style={{ margin: 0 }}>{cur ? "바꿔도" : "연동해도"} 기록은 아직 들어가지 않습니다. 그 뒤 "비교 결과 보기"에서 확인하고 "반영하기"를 눌러야 들어갑니다.</p></>;
-    const doSet = async () => {
-      await apiJson("/api/link", "POST", { path: r.path, hash: r.hash, set_by: whoName() });
-      setCmp(null);
-      toast(cur ? "연동 파일을 바꿨습니다" : "연동 파일을 정했습니다");
+      {cur && cur !== r.path && <p className="small" style={{ margin: 0, wordBreak: "break-all" }}>지금 연동 파일 <span className="muted">{cur}</span> 대신 이 파일을 봅니다.</p>}</>;
+    const doSet = apply => async () => {
+      const st = await apiJson("/api/link", "POST", { path: r.path, hash: r.hash, set_by: whoName(), apply });
       setLink(await api("/api/link"));
+      const res = st.applied;
+      if (res && res.batch_id) { finishApply(res); return; }
+      setCmp(null);
+      toast(apply ? "연동했습니다 — 바뀐 기록은 없습니다" : (cur ? "연동 파일을 바꿨습니다" : "연동 파일을 정했습니다"));
     };
-    if (r.error) showCmp({ where: "link", error: r, head, setLabel: label, onSet: doSet }, lkcmpRef);
-    else showCmp({ where: "link", r: r.result, o: { title: cur ? "바꿀 파일 비교 결과" : "연동할 파일 비교 결과", head, applyLabel: label, busyLabel: "정하는 중...", alwaysApply: true, noDelete: true, onApply: doSet, onClose: closeCmp } }, lkcmpRef);
+    if (r.error) showCmp({ where: "link", error: r, head, setLabel: cur ? "이 파일로 바꾸기" : "이 파일로 연동하기", onSet: doSet(false) }, lkcmpRef);
+    else showCmp({ where: "link", r: r.result, o: { title: cur ? "바꿀 파일" : "연동할 파일", head, applyLabel: cur ? "바꾸고 반영하기" : "연동하고 반영하기",
+      busyLabel: "반영하는 중...", alwaysApply: true, noDelete: true, onApply: doSet(true), onClose: closeCmp } }, lkcmpRef);
   }
 
   // 비교 결과를 보는 사이 연동 파일이 또 바뀌었으면 최신 내용으로 다시 비교한다(반영은 본 내용만 된다 — 서버도 hash로 막는다)
@@ -124,11 +126,11 @@ export default function RecordsView({ view, nonce: renderId }) {
   // 머리 영역 알림의 버튼: 이 탭에 있으면 비교를 열거나 연동 칸으로, 다른 탭에서 왔으면 다 그린 뒤 비교를 연다
   useEffect(() => {
     recordsState.mounted = true;
-    const on = e => { if (e.detail) openLinkCompare(false); else if (lkboxRef.current) lkboxRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); };
+    const on = e => { if (e.detail) openLinkCompare(); else if (lkboxRef.current) lkboxRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); };
     linkEvents.addEventListener("open", on);
     return () => { recordsState.mounted = false; linkEvents.removeEventListener("open", on); };
   });
-  useEffect(() => { if (data && lk && takeOpenCompare()) openLinkCompare(false); }, [data]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (data && lk && takeOpenCompare()) openLinkCompare(); }, [data]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loadErr && !data) return (
     <section className="view"><div className="panel"><h2>불러오지 못했습니다</h2><p className="small muted">{loadErr}</p>
@@ -146,7 +148,7 @@ export default function RecordsView({ view, nonce: renderId }) {
   };
   const cmpBox = where => {
     if (!cmp || cmp.where !== where) return null;
-    if (cmp.loading) return <div className="panel"><p className="muted" style={{ margin: 0 }}>연동 파일을 비교하는 중… 교체주기가 어떻게 바뀌는지까지 계산해 30초쯤 걸릴 수 있습니다.</p></div>;
+    if (cmp.loading) return <div className="panel"><p className="muted" style={{ margin: 0 }}>연동 파일을 비교하는 중…</p></div>;
     if (cmp.fail) return <div className="panel"><p className="err" style={{ margin: 0 }}>{cmp.fail}</p></div>;
     if (cmp.error) return <LinkErrorPanel r={cmp.error} head={cmp.head} onClose={closeCmp}
       extra={cmp.onSet && <SetAnyway label={cmp.setLabel} onSet={cmp.onSet} />} />;
@@ -157,7 +159,7 @@ export default function RecordsView({ view, nonce: renderId }) {
     <section className="view">
       {result && <ResultPanel r={result} onUndo={undo} onClose={() => { lastResult = null; setResult(null); }} />}
       {lk && <>
-        <div id="lkbox" ref={lkboxRef}><LinkPanel key={lk.path || ""} lk={lk} onPreview={previewLink} onOpen={() => openLinkCompare(false)}
+        <div id="lkbox" ref={lkboxRef}><LinkPanel key={lk.path || ""} lk={lk} onPreview={previewLink} onOpen={() => openLinkCompare()}
           onUnlinked={() => { if (cmp && cmp.where === "link") closeCmp(); }} onCancelEdit={() => { if (cmp && cmp.where === "link") closeCmp(); }} /></div>
         <div id="lkcmp" ref={lkcmpRef}>{cmpBox("link")}</div>
       </>}

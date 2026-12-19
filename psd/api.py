@@ -508,11 +508,12 @@ REPEAT_RULE = {"window_years": REPEAT_WINDOW_YEARS, "min_failures": REPEAT_MIN_F
 
 
 def _ensure_weather_table() -> None:
-    from psd.models import AnalysisSetting, StatusSetting, WeatherSetting
+    from psd.models import AiTrainSetting, AnalysisSetting, StatusSetting, WeatherSetting
 
     WeatherSetting.__table__.create(engine, checkfirst=True)
     StatusSetting.__table__.create(engine, checkfirst=True)  # 교체임박 기준(2026-11-28)도 같이
     AnalysisSetting.__table__.create(engine, checkfirst=True)  # 고장 경향 기준(2026-11-30)도 같이
+    AiTrainSetting.__table__.create(engine, checkfirst=True)  # AI 학습 방식(2026-12-19)
     from psd.models import ExcelOutbox, StatusSnapshot
 
     StatusSnapshot.__table__.create(engine, checkfirst=True)
@@ -593,7 +594,6 @@ def set_weather_setting(body: WeatherSettingIn, background: BackgroundTasks, db:
     row.updated_by = (body.updated_by or "").strip() or None
     row.reason = (body.reason or "").strip() or None
     db.commit()
-    _auto_retrain(background, "manual")
     return {"ok": True, "part_type_code": body.part_type_code, "bundle": body.bundle, "enabled": body.enabled}
 
 
@@ -661,7 +661,6 @@ def set_status_setting(body: StatusSettingIn, background: BackgroundTasks, db: S
     _ensure_weather_table()
     row = db.execute(select(StatusSetting).where(StatusSetting.part_type_code == code)).scalar_one_or_none()
     empty = body.high_pct is None and body.mid_pct is None and body.manual_years is None
-    old_manual = row.manual_years if row is not None else None
     if empty:
         if row is not None:
             db.delete(row)
@@ -676,8 +675,6 @@ def set_status_setting(body: StatusSettingIn, background: BackgroundTasks, db: S
         row.updated_by = (body.updated_by or "").strip() or None
         row.reason = (body.reason or "").strip() or None
     db.commit()
-    if old_manual != body.manual_years:  # 수명이 바뀌는 건 수동 주기뿐 — 기준(%)만 바꾸면 모델은 그대로
-        _auto_retrain(background, "manual")
     return {"ok": True, "part_type_code": code, "cleared": empty}
 
 
@@ -1073,46 +1070,70 @@ def _risk_model_info(db: Session) -> dict | None:
     return {**_model_row_dict(row), "horizon_days": risk.HORIZON_DAYS} if row is not None else None
 
 
-# 재학습은 업로드·되돌리기가 끝난 뒤 뒤에서 돈다(30초 안팎). 한 번에 하나만 돌고, 도는 중에 또 요청이 오면
-# 끝난 뒤 한 번 더 돈다(그 사이 들어온 기록까지 반영). 테스트처럼 끄고 싶으면 환경변수 PSD_AUTO_RETRAIN=0
+# AI 위험도 모델 학습은 한 달에 한 번, 담당자가 동의했을 때만 뒤에서 돈다(2026-12-19 — 예전엔 업로드·되돌리기마다).
 import threading  # noqa: E402
 
 _retrain_lock = threading.Lock()
-_retrain_state: dict = {"running": False, "again": False, "last": None, "error": None, "started_at": None}
+_retrain_state: dict = {"running": False, "last": None, "error": None, "started_at": None}
 
 
-def _retrain_job(trigger: str, force: bool = False) -> None:
+def _retrain_job(trigger: str, force: bool = False, base_file: str | None = None, note: str = "") -> None:
+    """AI 위험도 모델 학습(뒤에서 돈다). 2026-12-19부터 기록을 반영해도 저절로 돌지 않는다 —
+    한 달에 한 번 담당자가 동의했을 때만(/api/risk-models/retrain). base_file이면 그 사전 학습 모델에 이어서 학습."""
     from psd import risk
 
     with _retrain_lock:
         if _retrain_state["running"]:
-            _retrain_state["again"] = True
             return
-        _retrain_state.update(running=True, again=False, error=None, started_at=datetime.now())
+        _retrain_state.update(running=True, error=None, started_at=datetime.now())
+    db = get_session()
     try:
-        while True:
-            db = get_session()
-            try:
-                _retrain_state["last"] = {**risk.retrain(db, trigger, force=force), "finished_at": datetime.now().isoformat(timespec="seconds")}
-            except Exception as e:  # 학습이 실패해도 업로드는 이미 끝났다 — 화면에 알리고 지금 모델을 그대로 쓴다
-                db.rollback()
-                _retrain_state["error"] = f"{type(e).__name__}: {e}"
-            finally:
-                db.close()
-            with _retrain_lock:
-                if not _retrain_state["again"]:
-                    _retrain_state["running"] = False
-                    return
-                _retrain_state["again"] = False
-            force = False
-    except BaseException:
+        base = risk.load_pretrained(risk.PRETRAINED_DIR / base_file) if base_file else None
+        _retrain_state["last"] = {**risk.retrain(db, trigger, force=force, base=base, who=note),
+                                  "finished_at": datetime.now().isoformat(timespec="seconds")}
+    except Exception as e:  # 실패해도 지금 모델을 그대로 쓴다 — 화면에 알린다
+        db.rollback()
+        _retrain_state["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        db.close()
         _retrain_state["running"] = False
-        raise
 
 
-def _auto_retrain(background: BackgroundTasks, trigger: str) -> None:
-    if os.environ.get("PSD_AUTO_RETRAIN", "1") != "0":
-        background.add_task(_retrain_job, trigger)
+def _train_setting(db: Session):
+    from psd.models import AiTrainSetting
+
+    _ensure_weather_table()
+    return db.get(AiTrainSetting, 1)
+
+
+def _pretrained_info() -> dict | None:
+    from psd import risk
+
+    found = risk.find_pretrained()
+    if not found:
+        return None
+    path, meta = found
+    return {"file": path.name, "lines": meta["lines"], "created_at": meta["created_at"], "train_rows": meta["train_rows"],
+            "auc": round(meta["metrics"]["val_lines"]["auc"], 3), "baseline_auc": round(meta["metrics"]["baseline"]["auc"], 3)}
+
+
+@app.get("/api/risk-models/offer")
+def retrain_offer(db: Session = Depends(get_db)):
+    """첫 화면 알림: 지금 학습을 권할지(한 달에 한 번, 기록이 바뀌었고 충분할 때), 학습 방식(정했으면)과 고를 수 있는 것."""
+    from psd import risk
+
+    st = _train_setting(db)
+    offer = risk.retrain_offer(db)
+    if _retrain_state["running"]:
+        offer.update(can=False, why="지금 학습하는 중입니다")
+    return {**offer, "running": _retrain_state["running"], "error": _retrain_state["error"], "last_result": _retrain_state["last"],
+            "modes": risk.MODES, "mode": st.mode if st else None, "base_file": st.base_file if st else None,
+            "chosen_at": st.chosen_at if st else None, "chosen_by": st.chosen_by if st else None, "pretrained": _pretrained_info()}
+
+
+class RetrainIn(BaseModel):
+    agreed_by: str = Field(min_length=1, max_length=50)  # 동의한 담당자(학습 기록에 남는다)
+    mode: str | None = Field(None, pattern="^(scratch|continue)$")  # 첫 학습 때만: 학습 방식
 
 
 @app.get("/api/risk-models")
@@ -1141,10 +1162,35 @@ def virtual_field():
 
 
 @app.post("/api/risk-models/retrain", status_code=202)
-def retrain_risk_model(background: BackgroundTasks, force: bool = False):
-    """지금 다시 학습(뒤에서 돈다). force면 기록이 그대로여도 학습한다."""
-    background.add_task(_retrain_job, "manual", force)
-    return {"queued": True}
+def retrain_risk_model(body: RetrainIn, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """담당자가 동의한 학습(한 달에 한 번). 첫 학습이면 mode로 방식을 정해 저장한다(그 뒤엔 바꾸지 않음)."""
+    from psd import risk
+    from psd.models import AiTrainSetting
+
+    who = body.agreed_by.strip()
+    if not who:
+        raise HTTPException(400, "동의한 사람 이름을 적으세요")
+    if _retrain_state["running"]:
+        raise HTTPException(409, "지금 학습하는 중입니다")
+    offer = risk.retrain_offer(db)
+    if not offer["can"]:
+        raise HTTPException(409, offer["why"])
+    st = _train_setting(db)
+    if st is None:
+        if body.mode is None:
+            raise HTTPException(400, "첫 학습이라 학습 방식을 골라야 합니다")
+        base = None
+        if body.mode == "continue":
+            pre = _pretrained_info()
+            if pre is None:
+                raise HTTPException(400, "이어서 학습할 사전 학습 모델이 없습니다(models/pretrained) — 처음부터를 고르세요")
+            base = pre["file"]
+        st = AiTrainSetting(id=1, mode=body.mode, base_file=base, chosen_at=datetime.now().replace(microsecond=0), chosen_by=who)
+        db.add(st)
+        db.commit()
+    note = f"{who} 동의 · {'이어서' if st.mode == 'continue' else '처음부터'} · "
+    background.add_task(_retrain_job, "consent", False, st.base_file if st.mode == "continue" else None, note)
+    return {"queued": True, "mode": st.mode}
 
 
 def _risk_dict(r: dict) -> dict:
@@ -1355,11 +1401,12 @@ def export_budget_plan(year: int | None = None, db: Session = Depends(get_db)):
 # "엑셀에 없는 기록"이 헷갈리지 않는다. 고칠 때도 엑셀을 고쳐 다시 올린다.
 
 
-def _resolve_rows(db: Session, parsed: list[ParsedRow]) -> tuple[list[tuple[ParsedRow, RecordSig]], list[str]]:
-    """엑셀 행의 역·선로·출입문·소분류를 DB id로 바꾼다. 돌려주는 것: ([(행, 기록)], 새로 만든 선로 목록).
+def _resolve_rows(db: Session, parsed: list[ParsedRow], skip_bad: bool = False
+                  ) -> tuple[list[tuple[ParsedRow, RecordSig]], list[str], list[str]]:
+    """엑셀 행의 역·선로·출입문·소분류를 DB id로 바꾼다. 돌려주는 것: ([(행, 기록)], 새로 만든 선로 목록, 뺀 줄).
 
-    한 행이라도 틀리면 아무것도 하지 않는다(all-or-nothing) — 절반만 들어가면 어디까지 들어갔는지
-    헷갈리고, 엑셀을 고쳐서 다시 올리기도 더 어려워진다. 그래서 틀린 행을 전부 모아 한 번에 알려준다.
+    skip_bad가 아니면 한 행이라도 틀리면 아무것도 하지 않는다(all-or-nothing). skip_bad면(2026-12-19 사용자 결정 —
+    엑셀이 원본인 현장에서 한 줄 오타로 전체가 막히지 않게) 틀린 행만 빼고 "N행: 이유"로 돌려준다.
     처음 보는 부본선(상부본선·하부본선)이 나오면 그 선로의 문과 부품을 만든다(데이터셋_v3_설계.md 4장) — 커밋은 부르는 쪽이 정한다.
     """
     # 행마다 Door·Station·Part를 따로 조회하면 업로드 1건에 수천 번 DB 왕복이 생긴다(N+1). 미리 한 번씩만 읽어 딕셔너리로 찾는다
@@ -1409,9 +1456,9 @@ def _resolve_rows(db: Session, parsed: list[ParsedRow]) -> tuple[list[tuple[Pars
             continue
         resolved.append((row, _sig_from_row(station.id, door_id, row)))
 
-    if errors:
+    if errors and (not skip_bad or not resolved):
         raise HTTPException(400, {"message": f"{len(errors)}건 오류 — 아무것도 저장하지 않았습니다", "errors": errors})
-    return resolved, added
+    return resolved, added, errors
 
 
 def _sig_from_row(station_id: int, door_id: int | None, row: ParsedRow) -> RecordSig:
@@ -1533,22 +1580,26 @@ SHOW_ROWS = 300  # 비교 결과에 줄 단위로 보여 줄 최대 수(건수�
 MISSING_WARN = 20  # 엑셀에서 빠진 기록이 이만큼 넘으면 "다른 파일을 고른 것 같다"고 경고
 
 
-def _sync(db: Session, content: bytes, file_name: str, delete_missing: bool, uploaded_by: str | None = None,
-          source: str | None = None, counts_only: bool = False, with_changes: bool = True) -> dict:
+def _sync(db: Session, content: bytes, file_name: str, delete_missing: bool | None, uploaded_by: str | None = None,
+          source: str | None = None, counts_only: bool = False, with_changes: bool = True, skip_bad: bool = True) -> dict:
     """엑셀을 DB와 비교하고 엑셀에 맞춘다(flush까지만). 커밋·롤백은 부르는 쪽이 정한다 —
     비교 화면·정비기록 시연은 롤백, "반영하기"는 커밋. source="link"는 연동 파일 감지로 반영한 것(업로드 이력에 표시).
     counts_only면 건수·줄만 내고 기록은 넣지 않는다 — 교체주기 영향(changes) 계산이 수십 초 걸려서, 연동 파일 감지는 이것만 쓴다.
 
     - 엑셀에만 있음 → 넣는다 / 같은 역·문·날짜·소분류인데 다른 칸이 다름 → 고친다
-    - DB에만 있음(비교 범위 안) → delete_missing일 때만 지운다(화면에서 체크해야 지움)
+    - DB에만 있음(비교 범위 안) → 엑셀에서 지운 것으로 보고 지운다. delete_missing이 None(기본, 2026-12-19)이면
+      저절로 정한다: 지운다, 단 MISSING_WARN건 넘게 빠졌거나(다른 파일을 고른 것 같음) 틀린 줄이 있으면(고친 줄에 오타가
+      나서 빠진 것일 수 있음) 이번엔 지우지 않는다(delete_held). True/False는 화면에서 사람이 고른 것.
+    - 틀린 줄은 빼고 넣는다(skip_bad, bad_rows로 알린다). 읽을 수 있는 줄이 하나도 없으면 400
     - DB에 같은 기록이 여러 번 → 하나만 남긴다
     - 역 정보 칸(본부·PSD설치·업체 ...)은 역에 저장하고, 처음 보는 부본선은 문을 만든다
     """
     try:
-        parsed = parse_upload(content)
+        parsed = parse_upload(content, skip_bad=skip_bad)
     except ExcelFormatError as e:
         raise HTTPException(400, str(e))
-    resolved, added_tracks = _resolve_rows(db, parsed.rows)
+    resolved, added_tracks, bad_resolve = _resolve_rows(db, parsed.rows, skip_bad=skip_bad)
+    bad_rows = parsed.bad_rows + bad_resolve
     sigs = [sig for _row, sig in resolved]
     info_changed = _update_station_info(db, resolved)
 
@@ -1562,6 +1613,11 @@ def _sync(db: Session, content: bytes, file_name: str, delete_missing: bool, upl
     )
     by_id = {r.id: r for r in in_scope}
     d = diff_records(sigs, [(r.id, _sig_of(r)) for r in in_scope])
+    delete_held = False
+    if delete_missing is None:
+        delete_missing = len(d.missing) < MISSING_WARN
+        if delete_missing and bad_rows and d.missing:
+            delete_missing, delete_held = False, True
 
     removed_ids = d.db_duplicates + [rid for rid, _sig in d.changed] + (d.missing if delete_missing else [])
     to_delete = [by_id[rid] for rid in removed_ids]
@@ -1592,7 +1648,10 @@ def _sync(db: Session, content: bytes, file_name: str, delete_missing: bool, upl
         "counts": {"new": len(d.new), "changed": len(d.changed), "missing": len(d.missing), "db_duplicates": len(d.db_duplicates),
                    "same": d.same, "file_duplicates": d.file_duplicates},
         "delete_missing": delete_missing,
+        "delete_held": delete_held,  # 틀린 줄이 있어 엑셀에서 빠진 기록을 이번엔 지우지 않음
         "missing_warn": len(d.missing) >= MISSING_WARN,
+        "bad_rows": bad_rows[:SHOW_ROWS],  # 틀려서 뺀 줄
+        "bad_count": len(bad_rows),
         "new": [labels.row(s) for s in d.new[:SHOW_ROWS]],
         "changed": [{"before": old_row(rid), "after": labels.row(s)} for rid, s in d.changed[:SHOW_ROWS]],
         "missing": [old_row(rid) for rid in d.missing[:SHOW_ROWS]],
@@ -1682,7 +1741,7 @@ def _changes(db: Session, before: dict, after: dict) -> list[dict]:
 
 
 @app.post("/api/replacement-records/compare")
-async def compare_replacement_records(file: UploadFile, delete_missing: bool = Form(False), db: Session = Depends(get_db)):
+async def compare_replacement_records(file: UploadFile, delete_missing: bool | None = Form(None), db: Session = Depends(get_db)):
     """올리기 전에 DB와 비교만 한다(무엇이 들어가고·고쳐지고·빠지는지, 교체주기가 어떻게 바뀌는지). 저장하지 않는다."""
     try:
         result = _sync(db, await file.read(), file.filename or "업로드.xlsx", delete_missing)
@@ -1693,7 +1752,7 @@ async def compare_replacement_records(file: UploadFile, delete_missing: bool = F
 
 
 @app.post("/api/replacement-records/sync", status_code=201)
-async def sync_replacement_records(background: BackgroundTasks, file: UploadFile, delete_missing: bool = Form(False),
+async def sync_replacement_records(background: BackgroundTasks, file: UploadFile, delete_missing: bool | None = Form(None),
                                    uploaded_by: str | None = Form(None), db: Session = Depends(get_db)):
     """비교 화면의 "반영하기": 엑셀에 맞춰 DB를 고치고 업로드 이력을 남긴다(열 형식은 psd/excel_io.py).
     uploaded_by는 화면에서 적은 올린 사람 이름(선택) — 이력에서 누가 올렸는지 보려고(2026-11-02)."""
@@ -1702,7 +1761,6 @@ async def sync_replacement_records(background: BackgroundTasks, file: UploadFile
     result = _sync(db, content, file.filename or "업로드.xlsx", delete_missing, uploaded_by)
     db.commit()
     if result["batch_id"]:
-        _auto_retrain(background, "upload")  # 기록이 바뀌었으면 AI 모델을 다시 학습해 보고, 나을 때만 바꾼다
         _recheck_link(background, db, result["batch_id"])
     return result
 
@@ -1723,9 +1781,9 @@ def _recheck_link(background: BackgroundTasks, db: Session, batch_id: int) -> No
 # 연동 파일이 바뀌면 서버가 비교만 해 두고(감시 스레드), 사람이 화면에서 비교 결과를 보고 "반영"을 눌러야 저장한다.
 
 
-def _link_compare(content: bytes, file_name: str, delete_missing: bool = False, counts_only: bool = True) -> dict:
+def _link_compare(content: bytes, file_name: str, delete_missing: bool | None = None, counts_only: bool = True) -> dict:
     """연동 파일을 DB와 비교만 한다(자기 세션을 열고 롤백 — 감시 스레드에서도 부른다). 파일이 틀렸으면 link.CompareFailed.
-    감지·미리 보기는 건수만(counts_only, 1~2초). 반영 전 "비교 결과 보기"만 교체주기 영향까지 계산한다."""
+    건수·줄만(counts_only, 1~2초) — 교체주기 영향은 반영한 뒤 결과 화면에서 본다(2026-12-19)."""
     db = get_session()
     try:
         r = _sync(db, content, file_name, delete_missing, counts_only=counts_only)
@@ -1740,7 +1798,7 @@ def _link_compare(content: bytes, file_name: str, delete_missing: bool = False, 
     return r
 
 
-def _link_try_compare(content: bytes, file_name: str, delete_missing: bool = False,
+def _link_try_compare(content: bytes, file_name: str, delete_missing: bool | None = None,
                       counts_only: bool = True) -> tuple[dict | None, dict | None]:
     try:
         return _link_compare(content, file_name, delete_missing, counts_only), None
@@ -1761,10 +1819,11 @@ class LinkPathIn(BaseModel):
 class LinkSetIn(LinkPathIn):
     hash: str = Field(pattern=_HASH)  # 미리 비교해 본 내용 — 그 사이 파일이 바뀌었으면 바꾸지 않는다
     set_by: str | None = Field(None, max_length=100)
+    apply: bool = False  # 연동하면서 바로 반영(2026-12-19 — 처음 연동을 한 번에)
 
 
 class LinkCompareIn(BaseModel):
-    delete_missing: bool = False
+    delete_missing: bool | None = None  # None = 저절로(_sync)
 
 
 class LinkApplyIn(LinkCompareIn):
@@ -1863,9 +1922,11 @@ def link_preview(body: LinkPathIn, db: Session = Depends(get_db)):
 
 
 @app.post("/api/link")
-def link_set(body: LinkSetIn, db: Session = Depends(get_db)):
-    """미리 비교해 본 파일로 연동한다(처음 정하기·바꾸기). 기록은 넣지 않는다 — 바꾼 뒤 비교 결과를 보고 "반영"을 눌러야 들어간다."""
+def link_set(body: LinkSetIn, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """미리 비교해 본 파일로 연동한다(처음 정하기·바꾸기). apply면 사람이 본 그 비교 결과를 바로 반영까지 한다
+    (2026-12-19: 예전엔 연동 → 비교 결과 보기 → 반영하기 세 번이었다). 반영 결과는 "applied"로 준다."""
     p = _link_path(body.path)
+    applied = None
     with _link_exclusive():
         snap = _link_read(p)
         if snap.hash != body.hash:
@@ -1875,8 +1936,12 @@ def link_set(body: LinkSetIn, db: Session = Depends(get_db)):
         link.set_link(db, st, p, body.set_by)
         st.checked_at = datetime.now()
         link.note_compare(db, st, snap, result, error)
+        if body.apply and error is None:
+            _snapshot_before_change(db)
+            applied = _sync(db, snap.content, p.name, None, body.set_by, source="link")
+            link.mark_applied(db, st, snap, applied)
         db.commit()
-    return link.status_dict(db, _link_watcher)
+    return {**link.status_dict(db, _link_watcher), "applied": applied}
 
 
 @app.delete("/api/link")
@@ -1909,7 +1974,8 @@ def link_compare(body: LinkCompareIn, db: Session = Depends(get_db)):
             link.set_issue(db, st, e.issue, str(e))
             db.commit()
             raise HTTPException(409, str(e))
-        result, error = _link_try_compare(snap.content, p.name, body.delete_missing, counts_only=False)
+        # 건수·줄만(1~2초). 교체주기 영향까지 미리 계산하면 30초쯤 걸려 반영 뒤 결과 화면에서 보여 준다(2026-12-19)
+        result, error = _link_try_compare(snap.content, p.name, body.delete_missing)
         st.checked_at = datetime.now()
         link.clear_issue(db, st)
         link.note_compare(db, st, snap, result, error)
@@ -1935,8 +2001,6 @@ def link_apply(body: LinkApplyIn, background: BackgroundTasks, db: Session = Dep
         result = _sync(db, snap.content, p.name, body.delete_missing, body.uploaded_by, source="link")
         link.mark_applied(db, st, snap, result)
         db.commit()
-    if result["batch_id"]:
-        _auto_retrain(background, "upload")
     return result
 
 
@@ -2137,7 +2201,6 @@ def enter_record(body: EntryIn, background: BackgroundTasks, db: Session = Depen
     if path:
         f = _flush_outbox()
         excel.update(written=f["written"] > 0 and f["waiting"] == 0, row_no=f["row_no"], waiting=f["waiting"], error=f["error"])
-    _auto_retrain(background, "upload")
     return {"batch_id": result["batch_id"], "excel": excel}
 
 
@@ -2209,7 +2272,6 @@ def undo_upload_batch(batch_id: int, background: BackgroundTasks, db: Session = 
     batch.undone_at = datetime.now()
     link.on_batch_undone(db, batch.id)
     db.commit()
-    _auto_retrain(background, "undo")
     _recheck_link(background, db, batch.id)
     return {"file": batch.file_name, "deleted": len(added), "restored": len(restore)}
 

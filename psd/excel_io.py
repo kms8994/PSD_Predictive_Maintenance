@@ -95,6 +95,7 @@ class ParseResult:
     skipped_not_target: Counter = field(default_factory=Counter)  # 예측 대상이 아니라 건너뛴 줄 {소분류 이름: 줄 수}
     sheet: str = ""
     header_row: int = 0
+    bad_rows: list[str] = field(default_factory=list)  # skip_bad일 때 형식이 틀려 뺀 줄("N행: 이유")
 
     @property
     def warnings(self) -> list[str]:
@@ -137,9 +138,11 @@ def _open_sheet(content: bytes):
     return wb[SHEET_NAME] if SHEET_NAME in wb.sheetnames else wb.worksheets[0]
 
 
-def parse_upload(content: bytes) -> ParseResult:
+def parse_upload(content: bytes, skip_bad: bool = False) -> ParseResult:
     """엑셀 바이트를 읽어 행마다 검사한다. 형식이 틀린 행이 있으면 전부 모아 ExcelFormatError 하나로 낸다
-    (역 이름이 실제 있는지, 그 문이 있는지 같은 DB 검사는 psd/api.py가 한다)."""
+    (역 이름이 실제 있는지, 그 문이 있는지 같은 DB 검사는 psd/api.py가 한다).
+    skip_bad면 틀린 행은 bad_rows에 적고 빼고 읽는다(2026-12-19 사용자 결정 — 한 줄 때문에 전체가 막히지 않게).
+    읽을 수 있는 줄이 하나도 없으면 그때는 멈춘다."""
     ws = _open_sheet(content)
     rows_iter = ws.iter_rows(values_only=True)
     header_row, cols = 0, {}
@@ -175,8 +178,9 @@ def parse_upload(content: bytes) -> ParseResult:
             out.rows.append(_parse_row(row_no, get))
         except ExcelFormatError as e:
             errors.append(str(e))
-    if errors:
+    if errors and (not skip_bad or not out.rows):
         raise ExcelFormatError(0, f"{len(errors)}개 줄이 틀렸습니다 — " + " / ".join(errors[:30]) + (" ..." if len(errors) > 30 else ""))
+    out.bad_rows = errors
     if not out.rows:
         skipped = [f"동해선이 아닌 줄 {out.skipped_other_line}개"] if out.skipped_other_line else []
         if out.skipped_not_target:

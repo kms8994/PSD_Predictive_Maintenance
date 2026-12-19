@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api, catalog, dotDate, pct, openPlan, STATE } from "../shared.js";
 import { Loaded, useLoad, goBtn, goRow } from "../ui.jsx";
+import TrainOffer from "../TrainOffer.jsx";
 
 const STALE_DAYS = 45;  // 마지막 기록이 이보다 오래되면 "새 기록 반영 필요"(한 달에 한 번 반영 기준)
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
@@ -118,6 +119,7 @@ export default function RouteView({ view, nonce }) {
   const load = useLoad(() => Promise.all([api("/api/stations"), api("/api/home")]), [nonce]);
   return <Loaded load={load}>{([data, h]) => (
     <section className="view">
+      <TrainOffer />
       <Fresh h={h} />
       <RouteMap stations={data.stations} />
       {/* 2026-12-18: 색 설명은 노선 상태 아래 한 줄로 충분해 가능성 % 범례는 뺐다(역 화면·설정에 있음). "높음만" 버튼도 하나로 */}

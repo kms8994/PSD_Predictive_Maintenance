@@ -3,13 +3,13 @@ import { useLink, requestOpenCompare, linkEvents, recordsState } from "./link.js
 import { currentView, go } from "./router.js";
 import { n0 } from "./shared.js";
 
-export const linkCounts = c => `새 ${n0(c.new)} · 고친 ${n0(c.changed)} · 엑셀에 없는 ${n0(c.missing)}`;
+export const linkCounts = (c, s = {}) => [`새 ${n0(c.new)}`, `고친 ${n0(c.changed)}`, `지운 ${n0(c.missing)}`, s.bad_count ? `틀린 줄 ${n0(s.bad_count)}` : ""].filter(Boolean).join(" · ");
 
 function parts(st) {
   const s = st.summary || {}, c = s.counts;
   switch (st.alert) {
-    case "pending": return [<><b>연동 파일이 바뀌었습니다</b> — {c ? linkCounts(c) : ""}</>, "확인하고 반영"];
-    case "error": return [<><b>연동 파일에 틀린 줄이 있어 반영할 수 없습니다</b>{s.error_count ? ` — ${n0(s.error_count)}건` : ""}</>, "틀린 줄 보기"];
+    case "pending": return [<><b>연동 파일이 바뀌었습니다</b> — {c ? linkCounts(c, s) : ""}</>, "확인하고 반영"];
+    case "error": return [<><b>연동 파일을 읽지 못해 반영할 수 없습니다</b>{s.error_count ? ` — 틀린 줄 ${n0(s.error_count)}건` : ""}</>, "이유 보기"];
     case "missing": return [<><b>연동 파일을 찾을 수 없습니다</b> — {st.file_name}</>, "연동 상태 보기"];
     case "failed": return [<><b>연동 파일을 확인하지 못했습니다</b> — {st.issue_message || ""}</>, "연동 상태 보기"];
     case "locked": return [<><b>연동 파일이 잠겨 읽지 못하고 있습니다</b> — {st.file_name}</>, "연동 상태 보기"];

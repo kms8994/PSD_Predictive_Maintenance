@@ -313,6 +313,20 @@ class StatusSetting(Base):
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
+class AiTrainSetting(Base):
+    """AI 위험도 모델 학습 방식(2026-12-19). 한 줄(id=1)만 쓴다. 담당자가 첫 학습 때 한 번 고른다:
+    mode = "scratch"(담당 부서 기록만으로 처음부터) | "continue"(더미로 미리 학습한 모델 base_file에 담당 부서 기록을 더해 학습).
+    그 뒤 매달 학습은 이 방식을 따른다(psd/risk.py retrain_offer · ContinuedModel)."""
+
+    __tablename__ = "ai_train_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mode: Mapped[str] = mapped_column(String(10))
+    base_file: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    chosen_at: Mapped[dt.datetime] = mapped_column(DateTime)
+    chosen_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+
 class StatusSnapshot(Base):
     """기록을 반영하기 직전의 부품 상태(2026-12-01, 첫 화면 "지난 반영 이후 바뀐 것" — psd/snapshot.py).
 

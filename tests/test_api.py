@@ -550,9 +550,9 @@ def test_status_settings_change_thresholds_and_manual_cycle_then_clear():
     개발 DB를 건드리므로 끝에 반드시 지운다."""
     import psd.api as api_mod
 
-    retrains = []
-    real = api_mod._auto_retrain
-    api_mod._auto_retrain = lambda background, trigger: retrains.append(trigger)
+    retrains = []  # 2026-12-19부터 기준을 바꿔도 저절로 학습하지 않는다(월 1회 담당자 동의)
+    real = api_mod._retrain_job
+    api_mod._retrain_job = lambda *a, **k: retrains.append(a)
     code = "DCU"
     try:
         before = client.get("/api/status-settings").json()
@@ -572,7 +572,7 @@ def test_status_settings_change_thresholds_and_manual_cycle_then_clear():
 
         r = client.post("/api/status-settings", json={"part_type_code": code, "high_pct": 2, "mid_pct": 1, "manual_years": 2.5,
                                                       "updated_by": "테스트", "reason": "test"})
-        assert r.status_code == 200 and retrains == ["manual"]
+        assert r.status_code == 200 and retrains == []
         row = next(p for p in client.get("/api/status-settings").json()["parts"] if p["code"] == code)
         assert (row["manual_years"], row["high_prob"], row["mid_prob"], row["setting"]["updated_by"]) == (2.5, 0.02, 0.01, "테스트")
         assert row["learned_min"] == row0["learned_min"]  # 배운 값은 그대로 보인다
@@ -582,10 +582,10 @@ def test_status_settings_change_thresholds_and_manual_cycle_then_clear():
         assert d["status"] == ("빨강" if d["prob"] >= 0.02 else "노랑" if d["prob"] >= 0.01 else "초록")
 
         assert client.post("/api/status-settings", json={"part_type_code": code}).json()["cleared"] is True
-        assert retrains == ["manual", "manual"]  # 수동 수명을 지웠으니 다시 학습
+        assert retrains == []
         row = next(p for p in client.get("/api/status-settings").json()["parts"] if p["code"] == code)
         assert row["setting"] is None and row["manual_years"] is None and row["high_prob"] == before["default"]["high_prob"]
         assert client.get(f"/api/parts/{pid}").json()["prob"] == d0["prob"]
     finally:
         client.post("/api/status-settings", json={"part_type_code": code})
-        api_mod._auto_retrain = real
+        api_mod._retrain_job = real
