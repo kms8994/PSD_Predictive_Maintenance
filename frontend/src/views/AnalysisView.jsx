@@ -56,7 +56,7 @@ function WhenPanels({ w, where, back }) {
     <div className="panel">
       <div className="headrow"><h3>언제 많이 고장 나나 — {where}</h3>{back ? <button type="button" className="linkbtn" onClick={back}>전체 역으로</button> : <span className="small muted">고장 {w.obs.toLocaleString()}건</span>}</div>
       <h4 className="anh">달별 <span className="small muted" style={{ fontWeight: 400 }}>진한 막대 = 확실한 차이</span></h4>
-      <BarsSvg items={months} label="달별 고장 비율" />
+      <div className="locscroll monscroll"><BarsSvg items={months} label="달별 고장 비율" /></div>
     </div>
   );
 }

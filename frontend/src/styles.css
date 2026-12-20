@@ -288,8 +288,9 @@ button.scard:hover { border-color: var(--accent); }
 .st .meta { font-size: 0.82rem; color: var(--muted); }
 .wxneg { color: var(--amber); font-weight: 600; } .wxpos { color: var(--muted); }
 .stwx { margin: 2px 0 0; }
-.st .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.st .badges { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.st .body { flex: 1 0 auto; min-width: 0; display: flex; flex-direction: column; }
+.st .name { white-space: nowrap; }  /* 거제해맞이가 '거제해맞/이'로 갈라지지 않게(2026-12-20) — 좁으면 배지가 줄바꿈 */
+.st .badges { flex: 0 1 auto; min-width: 0; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .st .chev { color: var(--muted); }
 .stmain { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 /* 역 탭 격자: 역 x 부품마다 가장 급한 상태와 그 예정 연.월 */
@@ -663,3 +664,14 @@ details.more[open] > summary { margin-bottom: 10px; }
 /* 설정 › 상태 기준: 평소엔 값(.v)만, "바꾸기"를 누른 줄만 입력칸(.e) */
 .ssrules tr:not(.editing) .e, .ssrules tr.editing .v { display: none; }
 #lkbox, #lkcmp, #cmp { scroll-margin-top: 130px; } /* 붙박이 머리 영역(+알림) 밑으로 숨지 않게 */
+
+/* 휴대폰(2026-12-20): 표 칸은 단어 단위로 줄바꿈해 버튼·마지막 칸이 화면 밖으로 밀리지 않게, 달별 그래프는 글씨가 읽히게 가로 스크롤 */
+@media (max-width: 640px) {
+  table.ptable:not(.xtable) th, table.ptable:not(.xtable) td { white-space: normal; word-break: keep-all; }
+  table.ptable .btn { white-space: nowrap; }
+  .monscroll svg { min-width: 600px; }
+  .mdlg-b { padding: 12px; }
+  .mdlg table.ptable th, .mdlg table.ptable td { padding: 6px 5px; }
+  .mdlg { width: calc(100vw - 16px); }
+  .hide-sm { display: none; }
+}

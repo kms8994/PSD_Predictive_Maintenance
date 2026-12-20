@@ -68,18 +68,18 @@ function ModelPicker({ models, view }) {
   };
   return <>
     <p className="small muted" style={{ margin: "4px 0" }}>시험 기간 {ymd(ev0.holdout[0]).slice(0, 7)} ~ {ymd(ev0.holdout[1]).slice(0, 7)} · 학습 때 안 본 기록으로 채점 · 평균 고장률 {pct(ev0.base_rate)}</p>
-    <div className="scroll"><table className="ptable"><thead><tr><th>모델</th><th>학습일</th>
+    <div className="scroll"><table className="ptable"><thead><tr><th>모델</th><th className="hide-sm">학습일</th>
       <th title="AI가 6개월 내 고장 위험이 가장 높다고 꼽은 100개 중 실제로 고장 난 수">위험 상위 100개 중 실제 고장</th>
       <th title="아무 부품이나 100개 고를 때보다 몇 배 더 잘 찾는지">무작위보다</th>
       <th title="0.5 = 찍기 · 1 = 완벽">맞힘 점수</th><th></th></tr></thead>
       <tbody>{rows.map(m => { const ev = m.last_eval; return <tr key={m.version}>
         <td><b>{m.algo_name}</b></td>
-        <td className="num small">{ymd(m.trained_at)}</td>
+        <td className="num small hide-sm">{ymd(m.trained_at)}</td>
         <td className="num">{B(hits(ev) + "개", hits(ev) === top.hits)}</td>
         <td className="num">{B(ev.lift.toFixed(1) + "배", ev.lift === top.lift)}</td>
         <td className="num">{B(evText(ev), ev.auc === top.auc)}</td>
         <td>{m.status === "active" ? <span className="small muted">사용 중</span>
-          : <button type="button" className="btn ghost sm" disabled={busy} onClick={() => pick(m)}>이 모델 쓰기</button>}</td></tr>; })}
+          : <button type="button" className="btn ghost sm" disabled={busy} onClick={() => pick(m)}>사용</button>}</td></tr>; })}
       </tbody></table></div>
   </>;
 }
