@@ -11,10 +11,10 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import case, extract, func, select
@@ -2549,6 +2549,41 @@ def download_all_stations_report_pdf(db: Session = Depends(get_db)):
 # React 빌드 결과(frontend → psd/web_dist, 2026-12-03)가 있으면 그걸 띄우고, 없으면 옛 한 파일 화면(psd/web)을 띄운다
 _DIST_DIR = Path(__file__).resolve().parent / "web_dist"
 WEB_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else Path(__file__).resolve().parent / "web"
+
+
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"} | {
+    h.strip().lower() for h in os.environ.get("PSD_ALLOWED_HOSTS", "").split(",") if h.strip()}
+_UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _host_name(netloc: str) -> str:
+    netloc = netloc.strip().lower()
+    if netloc.startswith("["):  # [::1]:8000
+        return netloc[1:netloc.find("]")] if "]" in netloc else netloc
+    return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
+
+
+@app.middleware("http")
+async def _local_only(request, call_next):
+    """같은 PC 브라우저로 연 다른 웹사이트가 이 서버에 몰래 쓰지 못하게(2026-12-20 보안 점검).
+    - Host가 이 PC 이름(127.0.0.1·localhost)이 아니면 거절: DNS 리바인딩으로 남의 도메인을 이 서버에 붙여 읽고 쓰는 것을 막는다.
+    - 쓰기 요청(POST 등)은 다른 출처(Origin·Sec-Fetch-Site)에서 오면 거절: 폼·파일 업로드처럼 브라우저가 미리 묻지 않고 보내는
+      요청으로 가짜 정비기록을 올리거나 업로드를 되돌리는 것을 막는다. 화면은 같은 주소에서 나가므로 영향 없다.
+    다른 PC에서 이 이름으로 접속하게 열 땐 PSD_ALLOWED_HOSTS=이름1,이름2."""
+    host = request.headers.get("host", "")
+    if _host_name(host) not in _LOCAL_HOSTS:
+        return JSONResponse({"detail": "허용되지 않은 주소"}, status_code=403)
+    if request.method in _UNSAFE and request.url.path.startswith("/api/"):
+        site = request.headers.get("sec-fetch-site", "")
+        origin = request.headers.get("origin", "")
+        cross = site in ("cross-site", "same-site")
+        if origin and origin != "null":
+            cross = cross or urlsplit(origin).netloc.lower() != host.lower()
+        elif origin == "null":
+            cross = True
+        if cross:
+            return JSONResponse({"detail": "다른 사이트에서 온 요청은 받지 않음"}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
