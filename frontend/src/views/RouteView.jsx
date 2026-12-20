@@ -18,23 +18,24 @@ function Fresh({ h }) {
   // 2026-12-18 처음 보는 담당자용으로 줄임: "마지막 반영·화면에서 올림"은 정비기록 탭 업로드 이력에 있다
   return (
     <div className={"fresh" + (stale ? " stale" : "")} title={b ? `마지막으로 올린 날 ${dotDate(b.uploaded_at.slice(0, 10))}` : undefined}>
-      <span>정비기록 <b>{d.records.toLocaleString()}건</b>으로 계산 중 <span className="muted">({dotDate(d.from)} ~ {dotDate(d.to)})</span>
-        {stale && <><br /><span className="stale-note">가장 최근 기록이 <b>{gap}일 전</b> 것입니다 — {linked ? "연동 엑셀에 새 기록을 적어 주세요" : "새 정비기록을 올려 주세요"}</span></>}</span>
+      <span>정비기록 <b>{d.records.toLocaleString()}건</b> 기준 <span className="muted">({dotDate(d.from)} ~ {dotDate(d.to)})</span>
+        {stale && <><br /><span className="stale-note">최근 기록 <b>{gap}일 전</b> → {linked ? "연동 엑셀에 새 기록 필요" : "새 정비기록 필요"}</span></>}</span>
       {link}
     </div>
   );
 }
 
 const stationDot = s => !s.in_service ? "x" : s.counts.빨강 ? "r" : s.counts.노랑 ? "y" : "";  // 기록 부족은 칠하지 않는다(거의 모든 역에 있어 묻힌다)
-function RouteMap({ stations }) {
+// 역 상세 위에도 쓴다(2026-12-20 — 왼쪽 역 목록 대신). cur = 지금 보는 역
+export function RouteMap({ stations, cur }) {
   return (
     <section className="map" aria-label="노선 상태">
-      <div className="map-head"><h3>노선 상태</h3></div>
+      <div className="map-head"><h3>노선 상태</h3>{cur != null && <span className="small muted">역을 누르면 그 역으로</span>}</div>
       <div className="map-scroll"><div className="rail">{stations.map(s => {
         const d = stationDot(s);
         const label = !s.in_service ? "개통 전" : d === "r" ? "높음 있음" : d === "y" ? "보통 있음" : "낮음";
         const lab = s.name + " · " + label + (s.repeat_doors ? ` · 반복 고장 의심 문 ${s.repeat_doors}곳` : "");
-        return <button key={s.id} className={"stn" + (d && d !== "x" ? " hl" : "")} aria-label={lab} title={lab} {...goBtn({ name: "station", st: s.id })}><span className={"dot " + d}></span><span className="nm">{s.name}</span></button>;
+        return <button key={s.id} className={"stn" + (d && d !== "x" ? " hl" : "")} aria-current={s.id === cur ? "page" : undefined} aria-label={lab} title={lab} {...goBtn({ name: "station", st: s.id })}><span className={"dot " + d}></span><span className="nm">{s.name}</span></button>;
       })}</div></div>
       <div className="maplegend"><span><i style={{ background: "color-mix(in srgb, var(--red) 82%, var(--surface))" }}></i>고장 가능성 높은 부품 있음</span>
         <span><i style={{ background: "color-mix(in srgb, var(--amber-dot) 82%, var(--surface))" }}></i>보통 있음</span><span><i style={{ border: "3px solid var(--map-line)" }}></i>낮음</span>
@@ -50,11 +51,11 @@ function StationItem({ s }) {
   const badges = [c.빨강 ? <span key="r" className="pill stp s-red" title="높음인 부품 수">높음 {c.빨강}개</span> : null,
     c.노랑 ? <span key="y" className="pill stp s-amber" title="보통인 부품 수">보통 {c.노랑}개</span> : null].filter(Boolean);
   const fallback = s.in_service ? <span className="pill stp s-green">낮음</span> : <span className="pill s-check">개통 전</span>;
-  // 2026-12-18: 숫자 두 개(예상 고장 건수·가능성 %)와 작은 막대 대신 "먼저 볼 부품" 하나만
-  const meta = !s.in_service ? openPlan(s) : (c.빨강 || c.노랑) && s.next ? `먼저 볼 부품: ${catalog.part[s.next.part_type_code].name}` : "지금 챙길 부품 없음";
+  // 2026-12-20: "먼저 볼 부품" 줄 뺌(사용자) — 개통 전 역만 개통 예정을 적는다
   return (
     <li><button className="st" {...goBtn({ name: "station", st: s.id })}>
-      <span className="body"><span className="name">{s.name}</span><span className="meta">{meta}</span></span>
+      <span className="body"><span className="name">{s.name}</span>{!s.in_service ? <span className="meta">{openPlan(s)}</span>
+        : s.weather && s.weather.length ? <span className="meta" title="평소 날씨가 노선 기준보다 센 것">{s.weather.join(" · ")}</span> : null}</span>
       <span className="badges">{s.repeat_doors ? <span className="pill s-rep" title="같은 역 다른 문보다 고장이 유난히 잦은 문">↻ 반복 고장 문 {s.repeat_doors}곳</span> : null}{badges.length ? badges : fallback}</span>
       <span className="chev" aria-hidden="true">›</span>
     </button></li>
@@ -65,7 +66,7 @@ function StationItem({ s }) {
 function RouteGrid({ stations }) {
   const pts = catalog.partTypes;
   return (
-    <div className="panel"><p className="small muted">칸 = 그 역·부품에서 앞으로 6개월 안 고장 가능성이 가장 높은 값. "?"는 기록 부족. 줄을 누르면 역 상세가 열립니다.</p>
+    <div className="panel"><p className="small muted">칸 = 가장 높은 6개월 내 고장 가능성 · ? = 기록 부족</p>
       <div className="scroll"><table className="hgrid"><tbody>
         <tr><th>역</th>{pts.map(p => <th key={p.code}>{p.name}</th>)}</tr>
         {stations.map(s => !s.in_service
@@ -96,12 +97,12 @@ function RoutePatterns({ stations }) {
     <section className="scards" aria-label="눈에 띄는 것">
       {top && top.sts.length
         ? <div className="scard"><span className="lab">여러 역에 걸친 부품</span><span className="big">{top.p.name}<small>{top.sts.length}개 역</small></span><span className="sub">{names(top.sts)} — 높음·보통</span></div>
-        : <div className="scard"><span className="lab">여러 역에 걸친 부품</span><span className="big">없음</span><span className="sub">높음·보통인 부품이 없습니다.</span></div>}
+        : <div className="scard"><span className="lab">여러 역에 걸친 부품</span><span className="big">없음</span><span className="sub">높음·보통 부품 없음</span></div>}
       <button type="button" className="scard" {...goBtn({ name: "station", st: worst.id })}><span className="lab">6개월 예상 고장이 가장 많은 역</span>
         <span className="big">{worst.name}<small>약 {Math.round(worst.expected || 0)}건</small></span>
-        <span className="sub">{worst.next ? `가장 높은 것: ${catalog.part[worst.next.part_type_code].name} ${pct(worst.next.prob)} · ` : ""}누르면 역 상세</span></button>
+        <span className="sub">{worst.next ? `가장 높은 것: ${catalog.part[worst.next.part_type_code].name} ${pct(worst.next.prob)}` : ""}</span></button>
       <div className="scard"><span className="lab">높음·보통이 없는 역</span><span className="big">{calm.length}곳<small>운영 중 {live.length}곳 중</small></span>
-        <span className="sub">{calm.length ? names(calm) : "모든 역에 높음·보통인 부품이 있습니다."}</span></div>
+        <span className="sub">{calm.length ? names(calm) : "모든 역에 높음·보통 부품 있음"}</span></div>
     </section>
   );
 }

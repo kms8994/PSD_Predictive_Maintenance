@@ -10,6 +10,9 @@ psd/calibrate.py(베이지안 와이블)는 역 x 장애부위(소분류)마다 
     라벨이 다 보이는 달(데이터 마지막 날 6개월 전까지)만 학습에 쓴다.
 
 모델: scikit-learn HistGradientBoostingClassifier(그래디언트 부스팅 트리). 부품 종류는 범주형으로 넣는다.
+2026-12-20: 학습할 때마다 모델 종류 3가지(ALGOS — 그래디언트 부스팅·랜덤 포레스트·로지스틱 회귀)를 함께 학습해 같은 기간으로
+채점하고, 버전마다 "마지막 평가 점수"(last_eval)를 남긴다. 어느 모델을 쓸지는 **담당자가 고른다**(select_model) —
+쓰는 모델이 없을 때(첫 학습 등)만 기준을 넘은 것 중 점수가 가장 높은 것을 저절로 쓴다.
 검증: 시간으로 나눈다 — 최근 스냅샷은 숨겨 두고, 그보다 6개월 이상 앞선 스냅샷으로만 학습해 맞혀 본다
 (같은 고장이 학습 라벨과 검증 라벨에 함께 들어가지 않게). 비교 기준은 "수명을 얼마나 썼나"(가상 나이 / 공식 주기) 순서.
 재학습(retrain): 기록이 바뀌면 새 모델을 학습해 지금 모델과 같은 새 기간으로 겨루고, 지지 않을 때만 바꾼다(아래).
@@ -256,7 +259,30 @@ class FeatureBuilder:
         return max((d for p in self.parts for d, *_ in p.events), default=date.today())
 
 
-def new_model():
+# 모델 종류(2026-12-20). 이름은 화면에 그대로 나간다
+ALGOS = {"hgb": "그래디언트 부스팅", "rf": "랜덤 포레스트", "logit": "로지스틱 회귀"}
+
+
+def new_model(algo: str = "hgb"):
+    if algo == "rf":
+        from sklearn.ensemble import RandomForestClassifier
+
+        # 그래디언트 부스팅과 같은 이유로 잎을 크게(300행 이상) 둔다. 행의 30%씩만 뽑아 나무마다 학습해 빠르게
+        return RandomForestClassifier(n_estimators=120, max_depth=10, min_samples_leaf=300, max_samples=0.3,
+                                      max_features="sqrt", n_jobs=-1, random_state=0)
+    if algo == "logit":
+        from sklearn.compose import ColumnTransformer
+        from sklearn.impute import SimpleImputer
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+        # 부품 종류는 칸마다 0/1로 펼치고, 나머지는 평균 0·분산 1로 맞춘다(빈 값은 중앙값). 가장 단순하고 설명하기 쉬운 모델
+        part = FEATURE_NAMES.index("part")
+        rest = [i for i in range(len(FEATURE_NAMES)) if i != part]
+        prep = ColumnTransformer([("part", OneHotEncoder(handle_unknown="ignore"), [part]),
+                                  ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), rest)])
+        return make_pipeline(prep, LogisticRegression(C=0.5, max_iter=2000))
     from sklearn.ensemble import HistGradientBoostingClassifier
 
     # 작은 트리(잎 7개, 잎마다 300행 이상): 고장이 대부분 우연이라 큰 트리는 잡음을 외웠다. 2026-11-16 검증에서
@@ -297,15 +323,18 @@ class ContinuedModel(ClassifierMixin, BaseEstimator):
     그 판단에 기대고, 쌓일수록 현장 기록에서 배운 대로 고친다. (그래디언트 부스팅의 warm_start는 같은 데이터에서만 맞아서 쓰지 않음.)
     사전 학습 모델은 바뀌지 않는다 — 매달 학습해도 늘 같은 출발점 + 그때까지의 전체 현장 기록이다."""
 
-    def __init__(self, base=None):
+    algo = "hgb"  # 2026-12-20 전에 저장한 모델엔 이 값이 없다 — 그땐 늘 그래디언트 부스팅이었다
+
+    def __init__(self, base=None, algo="hgb"):
         self.base = base
+        self.algo = algo
 
     def _aug(self, X):
         p = np.clip(self.base.predict_proba(X)[:, 1], 1e-6, 1 - 1e-6)
         return np.column_stack([X, np.log(p / (1 - p))])
 
     def fit(self, X, y):
-        self.head_ = new_model().fit(self._aug(X), y)
+        self.head_ = new_model(self.algo).fit(self._aug(X), y)
         self.classes_ = self.head_.classes_
         self.n_features_in_ = X.shape[1]
         return self
@@ -314,9 +343,9 @@ class ContinuedModel(ClassifierMixin, BaseEstimator):
         return self.head_.predict_proba(self._aug(X))
 
 
-def fit(fb: FeatureBuilder, snaps: list[date], base=None):
+def fit(fb: FeatureBuilder, snaps: list[date], base=None, algo: str = "hgb"):
     X, y, _ = fb.dataset(snaps)
-    m = ContinuedModel(base) if base is not None else new_model()
+    m = ContinuedModel(base, algo) if base is not None else new_model(algo)
     return m.fit(X, y), len(y)
 
 
@@ -355,9 +384,17 @@ def decide(challenger: dict, baseline: dict, champion: dict | None, has_champion
     return False, f"새 모델 AUC {c:.3f} < 지금 모델 {champion['auc']:.3f}(같은 새 기간) - 지금 모델 유지"
 
 
-def run_retrain(fb: FeatureBuilder, champion: dict | None, pre=None) -> dict:
+def eval_of(score: dict, holdout: list[date], at: date) -> dict:
+    """버전마다 남기는 "마지막 평가 점수"(담당자가 모델을 고를 때 보는 값)."""
+    return {"auc": score["auc"], "top_k": score["top_k"], "top_k_precision": score["top_k_precision"], "lift": score["lift"], "base_rate": score["base_rate"],
+            "holdout": [holdout[0].isoformat(), holdout[-1].isoformat()], "at": at.isoformat()}
+
+
+def run_retrain(fb: FeatureBuilder, champion: dict | None, pre=None, algos=None) -> dict:
     """DB 없이 도는 핵심. champion = {"model", "last_train_snapshot"} 또는 None. pre = 사전 학습 모델(이어서 학습할 때).
-    돌려주는 dict: accept, reason, model(전체로 다시 학습한 판), 점수들."""
+    algos = 학습할 모델 종류(기본 ALGOS 전부). 종류마다 같은 기간으로 채점하고 전체로 다시 학습한 판을 돌려준다.
+    돌려주는 dict: candidates(종류마다 algo·model·score·accept·reason·importance·train_rows), 점수 1위의 값(model·accept·reason·
+    metrics — 예전 이름 그대로), holdout, baseline."""
     from sklearn.inspection import permutation_importance
 
     data_end = fb.data_end()
@@ -365,20 +402,27 @@ def run_retrain(fb: FeatureBuilder, champion: dict | None, pre=None) -> dict:
     fresh = [t for t in snaps if champion and t > champion["last_train_snapshot"]]
     holdout = (fresh or snaps)[-VAL_MONTHS:]
     train = [t for t in snaps if t + timedelta(days=HORIZON_DAYS) <= holdout[0]]
-    val_model, _ = fit(fb, train, pre)
-    ch = score_on(val_model, fb, holdout)
     base = baseline_on(fb, holdout)
     champ = score_on(champion["model"], fb, holdout) if champion and fresh else None
-    accept, reason = decide(ch, base, champ, champion is not None)
-
     Xh, yh, _ = fb.dataset(holdout)
-    imp = permutation_importance(val_model, Xh, yh, scoring="roc_auc", n_repeats=3, random_state=0)
-    importance = sorted(((FEATURES[i][1], float(imp.importances_mean[i])) for i in range(len(FEATURES))), key=lambda x: -x[1])
-    final, rows = fit(fb, snaps, pre)
-    return {"accept": accept, "reason": reason, "model": final, "data_end": data_end, "last_train_snapshot": snaps[-1],
-            "train_rows": rows, "importance": importance,
-            "metrics": {"holdout": [holdout[0].isoformat(), holdout[-1].isoformat()], "holdout_is_new": bool(fresh),
-                        "challenger": ch, "champion": champ, "baseline": base}}
+    cands = []
+    for algo in (algos or list(ALGOS)):
+        val_model, _ = fit(fb, train, pre, algo)
+        ch = score_on(val_model, fb, holdout)
+        accept, reason = decide(ch, base, champ, champion is not None)
+        imp = permutation_importance(val_model, Xh, yh, scoring="roc_auc", n_repeats=2, random_state=0)
+        importance = sorted(((FEATURES[i][1], float(imp.importances_mean[i])) for i in range(len(FEATURES))), key=lambda x: -x[1])
+        final, rows = fit(fb, snaps, pre, algo)
+        cands.append({"algo": algo, "model": final, "score": ch, "accept": accept, "reason": reason, "importance": importance,
+                      "train_rows": rows})
+    best = max(cands, key=lambda c: c["score"]["auc"])
+    metrics = lambda c: {"holdout": [holdout[0].isoformat(), holdout[-1].isoformat()], "holdout_is_new": bool(fresh),  # noqa: E731
+                         "challenger": c["score"], "champion": champ, "baseline": base}
+    for c in cands:
+        c["metrics"] = metrics(c)
+    return {"candidates": cands, "best": best["algo"], "accept": best["accept"], "reason": best["reason"], "model": best["model"],
+            "data_end": data_end, "last_train_snapshot": snaps[-1], "train_rows": best["train_rows"], "importance": best["importance"],
+            "metrics": best["metrics"], "holdout": holdout, "baseline": base}
 
 
 def data_key(session) -> str:
@@ -415,8 +459,15 @@ def load_model(model_id: int):
     return _loaded[model_id]
 
 
-def retrain(session, trigger: str, force: bool = False, base=None, who: str = "") -> dict:
-    """새 모델을 학습해 지금 모델과 비교하고, 결과를 risk_models에 1줄 남긴다(커밋까지 한다).
+def _usable(row) -> bool:
+    m = load_model(row.id) if row is not None else None
+    return m is not None and compatible(m)
+
+
+def retrain(session, trigger: str, force: bool = False, base=None, who: str = "", algos=None) -> dict:
+    """모델 종류마다 새 모델을 학습해 같은 기간으로 채점하고 risk_models에 종류마다 1줄 남긴다(커밋까지 한다).
+    2026-12-20: 쓰는 모델은 담당자가 고른다(select_model). 쓸 수 있는 모델이 없을 때만 기준을 넘은 1위를 저절로 쓴다.
+    지금 쓰는 모델과 예전 후보도 새 기간을 못 봤으면 그 기간으로 다시 채점해 "마지막 평가 점수"를 고친다 — 같은 기간 점수끼리 비교되게.
     기록이 지난 학습 때와 같으면(force가 아니면) 학습하지 않고 {"skipped": True}.
     base = 사전 학습 모델(담당자가 "이어서"를 골랐을 때, ContinuedModel). who = 이유 맨 앞에 붙일 말(누가 동의했는지 등)."""
     from sqlalchemy import select
@@ -430,38 +481,78 @@ def retrain(session, trigger: str, force: bool = False, base=None, who: str = ""
 
     champ_row = active_row(session)
     fb = FeatureBuilder.load(session)
-    champion, note = None, ""
+    champion = None
     if champ_row is not None:
         m = load_model(champ_row.id)
-        if m is not None and not compatible(m):
-            # 특징이 바뀐 뒤(2026-11-27 날씨 칸 추가) 처음 학습 — 칸 수가 달라 지금 모델로 맞혀 볼 수 없다. 겨루지 않고 새로 세운다
-            note = f"v{champ_row.id}는 날씨 칸을 넣기 전 모델이라 겨루지 않고 새로 세움. "
-        elif m is not None and champ_row.data_end <= fb.data_end():
+        # 특징이 바뀌기 전 모델(칸 수가 다름)이거나, 되돌린 기록까지 보고 학습한 모델은 비교 상대로 쓰지 않는다
+        if m is not None and compatible(m) and champ_row.data_end <= fb.data_end():
             champion = {"model": m, "last_train_snapshot": champ_row.last_train_snapshot}
-        elif m is not None:
-            # 업로드를 되돌려 지금 모델이 이제 없는 기록까지 보고 학습한 상태 — 겨룰 상대로 쓰지 않고 새로 세운다
-            note = f"v{champ_row.id}가 되돌린 기록(~{champ_row.data_end})까지 보고 학습해 새로 세움. "
-    r = run_retrain(fb, champion, base)
-    if note and r["accept"] is False and "최소 기준" not in r["reason"] and "기준 방법" not in r["reason"]:
-        r["accept"] = True
-    r["reason"] = who + note + r["reason"]
+    r = run_retrain(fb, champion, base, algos)
+    holdout, today = r["holdout"], date.today()
 
-    row = RiskModel(trained_at=datetime.now().replace(microsecond=0), trigger=trigger, data_key=key, data_end=r["data_end"],
-                    last_train_snapshot=r["last_train_snapshot"], train_rows=r["train_rows"],
-                    status="active" if r["accept"] else "rejected", reason=r["reason"][:300], metrics=r["metrics"],
-                    importance=r["importance"], file_name="")
-    session.add(row)
-    session.flush()
+    # 예전 버전 다시 채점: 새 평가 기간을 학습 때 못 본 것만(본 것은 점수가 부풀려진다). 최근 30개까지
+    old = session.execute(select(RiskModel).order_by(RiskModel.id.desc()).limit(30)).scalars().all()
+    for row in old:
+        if row.last_train_snapshot >= holdout[0] or not _usable(row):
+            continue
+        row.last_eval = eval_of(score_on(load_model(row.id), fb, holdout), holdout, today)
+
+    need_active = not _usable(champ_row)
+    ok = [c for c in r["candidates"] if c["accept"] or (need_active and "최소 기준" not in c["reason"] and "기준 방법" not in c["reason"])]
+    auto = max(ok, key=lambda c: c["score"]["auc"])["algo"] if need_active and ok else None
+    rank = {c["algo"]: i + 1 for i, c in enumerate(sorted(r["candidates"], key=lambda c: -c["score"]["auc"]))}
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
     import joblib
 
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(r["model"], _model_file(row.id))
-    row.file_name = _model_file(row.id).name
-    if r["accept"] and champ_row is not None:
+    made = []
+    for c in r["candidates"]:
+        why = f"{ALGOS[c['algo']]} · {len(r['candidates'])}종 중 {rank[c['algo']]}위"
+        if "최소 기준" in c["reason"] or "기준 방법" in c["reason"]:
+            why += " · " + c["reason"]
+        if c["algo"] == auto:
+            why = "쓰던 모델이 없어 저절로 사용 · " + why
+        row = RiskModel(trained_at=datetime.now().replace(microsecond=0), trigger=trigger, data_key=key, data_end=r["data_end"],
+                        last_train_snapshot=r["last_train_snapshot"], train_rows=c["train_rows"],
+                        status="active" if c["algo"] == auto else ("candidate" if c["accept"] or "지금 모델" in c["reason"] or "비교할 수 없음" in c["reason"] else "rejected"),
+                        reason=(who + why)[:300], metrics=c["metrics"], importance=c["importance"], file_name="",
+                        algo=c["algo"], last_eval=eval_of(c["score"], holdout, today))
+        session.add(row)
+        session.flush()
+        joblib.dump(c["model"], _model_file(row.id))
+        row.file_name = _model_file(row.id).name
+        _loaded[row.id] = c["model"]
+        made.append(row)
+    if auto and champ_row is not None:
         champ_row.status = "retired"
     session.commit()
-    _loaded[row.id] = r["model"]
-    return {"skipped": False, "version": row.id, "accepted": r["accept"], "reason": r["reason"], "metrics": r["metrics"]}
+    act = next((m for m in made if m.status == "active"), None)
+    return {"skipped": False, "versions": [m.id for m in made], "version": made[0].id, "accepted": act is not None,
+            "auto_version": act.id if act else None, "auto_name": ALGOS[act.algo] if act else None,
+            "best": ALGOS[r["best"]], "reason": f"{len(made)}종 학습 · 1위 {ALGOS[r['best']]}(맞힘 점수 {max(c['score']['auc'] for c in r['candidates']):.3f})",
+            "metrics": r["metrics"]}
+
+
+def select_model(session, version: int, who: str, reason: str = "") -> dict:
+    """담당자가 고른 버전을 쓰는 모델로(2026-12-20). 쓰던 모델은 "retired"(다시 고를 수 있음). 고른 사람·때·이유를 남긴다."""
+    from psd.models import RiskModel
+
+    row = session.get(RiskModel, version)
+    if row is None:
+        raise ValueError(f"v{version} 모델이 없습니다")
+    if not _usable(row):
+        raise ValueError(f"v{version}은 지금 특징 목록과 맞지 않거나 파일이 없어 쓸 수 없습니다")
+    cur = active_row(session)
+    if cur is not None and cur.id == row.id:
+        return {"version": row.id, "changed": False}
+    if cur is not None:
+        cur.status = "retired"
+    row.status = "active"
+    row.chosen_by = who[:50]
+    row.chosen_at = datetime.now().replace(microsecond=0)
+    row.chosen_reason = (reason or "")[:200] or None
+    session.commit()
+    _pred_cache.clear()
+    return {"version": row.id, "changed": True, "previous": cur.id if cur is not None else None}
 
 
 _pred_cache: dict = {}

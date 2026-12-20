@@ -105,8 +105,9 @@ def summarize(x: np.ndarray) -> dict:
 # ---------- DB에서 읽어 예측 ----------
 
 
-def forecast(session, year: int | None = None, today: date | None = None, n_sims: int = N_SIMS) -> dict:
-    """내년(year) 부품 사용량을 소분류 × 업체로. 화면·엑셀이 같은 결과를 쓴다."""
+def forecast(session, year: int | None = None, today: date | None = None, n_sims: int = N_SIMS, as_of: date | None = None) -> dict:
+    """내년(year) 부품 사용량을 소분류 × 업체로. 화면·엑셀이 같은 결과를 쓴다.
+    as_of: 그날까지의 기록만 보고 그날 예측했다면 어땠을지(예측 되짚기, psd/forecast_check.py). 그날 아직 안 연 역은 뺀다."""
     from sqlalchemy import select
 
     from psd.calibrate import calibration_map
@@ -114,7 +115,7 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
     from psd.models import Part, ReplacementPart, ReplacementRecord
     from psd.stations import STATION_BY_ID, VENDORS
 
-    today = today or date.today()
+    today = as_of or today or date.today()
     year = year or today.year + 1
     actions = list(ACTIONS)
     a_index = {k: i for i, k in enumerate(actions)}
@@ -125,6 +126,8 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
                ReplacementRecord.reason, ReplacementRecord.action)
         .join(ReplacementPart, ReplacementPart.record_id == ReplacementRecord.id)
     ).all()
+    if as_of is not None:
+        rows = [r for r in rows if r.replaced_on <= as_of]
     data_end = max((r.replaced_on for r in rows), default=today)
     data_end = min(data_end, today)
     start = data_end  # 시뮬레이션 출발점: 마지막 기록 날
@@ -155,7 +158,7 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
         actual.setdefault(d.year, {}).setdefault((code, vendor), Counter())[action] += 1
     overall = sum(fail_mix.values(), Counter()) or Counter({"full": 1})
 
-    cal = calibration_map(session, today)
+    cal = calibration_map(session, today, upto=as_of)
     vendors = [*VENDORS, ""]
     g_index = {(c, v): i for i, (c, v) in enumerate((c, v) for c in codes for v in vendors)}
     cell_index: dict[tuple[int, str], int] = {}
@@ -163,7 +166,7 @@ def forecast(session, year: int | None = None, today: date | None = None, n_sims
     for part_id, sid, door_id, code in session.execute(
             select(Part.id, Part.station_id, Part.door_id, Part.part_type_code).order_by(Part.id)):
         c = cal.get((sid, code))
-        if c is None or code not in fail_mix:
+        if c is None or code not in fail_mix or (as_of is not None and PSD_START[sid] > as_of):
             continue
         iv = part_intervals(PSD_START[sid], by_part.get((sid, door_id, code), []), start)
         age = iv[-1][0] + iv[-1][1] if iv else max((start - PSD_START[sid]).days / 365.25, 0.0)

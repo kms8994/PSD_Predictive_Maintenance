@@ -168,6 +168,8 @@ def _cal_dict(cal: Calibrated | None) -> dict | None:
         "shape_lo": round(cal.shape_lo, 2),
         "shape_hi": round(cal.shape_hi, 2),
         "bias": round(cal.bias, 2),
+        "wx_pct": cal.wx_pct,  # 이 역 날씨로 수명 몇 % 변하나(평균 날씨 역 대비, 2026-12-20)
+        "wx_by": cal.wx_by,
         # 담당자 기준(2026-11-28): 수동 주기를 두면 years가 그 값, learned_years가 학습값
         "manual_years": cal.manual_years,
         "learned_years": round(cal.learned_years, 2) if not math.isnan(cal.learned_years) else None,
@@ -265,6 +267,8 @@ def _part_summary(units: list[UnitStatus], doors: dict[int, Door] | None = None)
             "part_id": w.part_id,
             "total": len(us),
             "counts": counts(us),
+            "wx_pct": w.cal.wx_pct if w.cal else 0.0,  # 이 역 날씨로 수명 몇 % 변하나(2026-12-20)
+            "wx_by": w.cal.wx_by if w.cal else None,
         }
         if doors is not None:
             out[code]["units"] = [
@@ -280,6 +284,26 @@ def _part_summary(units: list[UnitStatus], doors: dict[int, Door] | None = None)
                 for u in sorted(us, key=lambda u: (*urgency(u), u.door_id or 0))
             ]
     return out
+
+
+_wx_profile: dict = {}
+
+
+def _station_weather(name: str) -> list[str]:
+    """이 역(가까운 관측소) 평소 날씨 중 노선 기준보다 10% 이상 센 것 — 화면 표시용 짧은 말."""
+    from psd.weather import station_profile
+
+    if "p" not in _wx_profile:
+        try:
+            _wx_profile["p"] = station_profile()
+        except Exception:
+            _wx_profile["p"] = None
+    p = _wx_profile["p"]
+    stn = AWS_STN_BY_STATION.get(name)
+    if p is None or stn not in p.index:
+        return []
+    words = {"humid": "습함", "heat": "더움", "cold": "추움", "wind": "바람 셈"}
+    return [words[b] for b in words if b in p.columns and p.loc[stn, b] >= 1.1]
 
 
 @app.get("/api/stations")
@@ -311,6 +335,7 @@ def list_stations(db: Session = Depends(get_db)):
                 "aws_station": AWS_STATION_NAMES[AWS_STN_BY_STATION[s.name]],
                 "near_water": s.near_water,
                 "in_service": s.in_service,
+                "weather": _station_weather(s.name),  # 평소보다 센 날씨(2026-12-20)
                 "vendor": STATION_BY_ID[s.id].vendor if s.id in STATION_BY_ID else "",  # 유지보수 업체(역 목록 파일)
                 "counts": c,
                 "repeat_doors": repeat_by_station.get(s.id, 0),  # 반복 고장 의심 문 수(psd/repeat.py) — 노선도·역 목록 표시용
@@ -514,6 +539,9 @@ def _ensure_weather_table() -> None:
     StatusSetting.__table__.create(engine, checkfirst=True)  # 교체임박 기준(2026-11-28)도 같이
     AnalysisSetting.__table__.create(engine, checkfirst=True)  # 고장 경향 기준(2026-11-30)도 같이
     AiTrainSetting.__table__.create(engine, checkfirst=True)  # AI 학습 방식(2026-12-19)
+    from psd.models import ForecastCheck
+
+    ForecastCheck.__table__.create(engine, checkfirst=True)  # 부품수량 예측 점검(2026-12-20)
     from psd.models import ExcelOutbox, StatusSnapshot
 
     StatusSnapshot.__table__.create(engine, checkfirst=True)
@@ -527,6 +555,9 @@ def _warm_up() -> None:
             all_unit_statuses(db)
             _budget(db, None)
             _month_weights(db)
+            from psd import forecast_check
+
+            forecast_check.check(db)  # 지난해 되짚기(기록이 바뀌었을 때만 다시 계산)
     except Exception:
         link.log.exception("미리 계산하지 못했습니다(화면을 열 때 계산합니다)")
 
@@ -1058,9 +1089,18 @@ def _risk_preds(db: Session) -> dict | None:
 
 
 def _model_row_dict(m) -> dict:
+    from psd import risk
+
+    algo = m.algo or "hgb"
+    # 마지막 평가 점수: 2026-12-20 전 버전엔 없다 — 학습 때 채점한 값으로 채운다
+    ev = m.last_eval or ({**{k: m.metrics["challenger"][k] for k in ("auc", "top_k_precision", "lift", "base_rate")},
+                          "holdout": m.metrics["holdout"], "at": m.trained_at.date().isoformat()}
+                         if (m.metrics or {}).get("challenger") else None)
     return {"version": m.id, "trained_at": m.trained_at, "trigger": m.trigger, "data_end": m.data_end,
             "last_train_snapshot": m.last_train_snapshot, "train_rows": m.train_rows, "status": m.status, "reason": m.reason,
-            "metrics": m.metrics, "importance": m.importance[:6]}
+            "metrics": m.metrics, "importance": m.importance[:6], "algo": algo, "algo_name": risk.ALGOS.get(algo, algo),
+            "last_eval": ev, "chosen_by": m.chosen_by, "chosen_at": m.chosen_at, "chosen_reason": m.chosen_reason,
+            "usable": risk._model_file(m.id).exists()}
 
 
 def _risk_model_info(db: Session) -> dict | None:
@@ -1145,6 +1185,27 @@ def list_risk_models(limit: int = 20, db: Session = Depends(get_db)):
     st = _retrain_state
     return {"active": _risk_model_info(db), "models": [_model_row_dict(m) for m in rows],
             "retrain": {"running": st["running"], "started_at": st["started_at"], "last": st["last"], "error": st["error"]}}
+
+
+class SelectModelIn(BaseModel):
+    chosen_by: str = Field(min_length=1, max_length=50)
+    reason: str | None = Field(None, max_length=200)
+
+
+@app.post("/api/risk-models/{version}/select")
+def select_risk_model(version: int, body: SelectModelIn, db: Session = Depends(get_db)):
+    """담당자가 쓸 AI 모델을 고른다(2026-12-20). 마지막 평가 점수를 보고 고르고, 고른 사람·때·이유를 남긴다."""
+    from psd import risk
+
+    who = body.chosen_by.strip()
+    if not who:
+        raise HTTPException(400, "고른 사람 이름을 적으세요")
+    if _retrain_state["running"]:
+        raise HTTPException(409, "지금 학습하는 중입니다 — 끝난 뒤 고르세요")
+    try:
+        return risk.select_model(db, version, who, (body.reason or "").strip())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/virtual-field")
@@ -1246,7 +1307,24 @@ def _budget(db: Session, year: int | None) -> dict:
             _budget_cache.update(key=key, value=forecast(db, year, today))
         except ValueError as e:
             raise HTTPException(400, str(e))
+        try:  # 내년 예측을 "당시 예측"으로 남긴다 — 그해가 끝나면 실제와 맞춰 본다(psd/forecast_check.py)
+            from psd import forecast_check
+
+            _ensure_weather_table()
+            forecast_check.save_live(db, _budget_cache["value"], today)
+        except Exception:
+            db.rollback()
+            link.log.exception("예측 점검 기록을 남기지 못했습니다")
     return _budget_cache["value"]
+
+
+@app.get("/api/budget-check")
+def budget_check(db: Session = Depends(get_db)):
+    """부품수량 예측 점검: 해마다 예측(80% 범위) vs 실제 교체·단순교체 수, 오차."""
+    from psd import forecast_check
+
+    _ensure_weather_table()
+    return forecast_check.check(db)
 
 
 @app.get("/api/budget-plan")

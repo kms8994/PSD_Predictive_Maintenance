@@ -210,6 +210,15 @@ def ensure_schema(engine) -> list[str]:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE upload_batches ADD COLUMN source VARCHAR(20) NULL"))
         done.append("upload_batches.source 칸 추가")
+    # AI 모델 종류·마지막 평가 점수·담당자 선택(2026-12-20, psd/models.py RiskModel)
+    if "risk_models" in tables:
+        have = {c["name"] for c in insp.get_columns("risk_models")}
+        for col, ddl in (("algo", "VARCHAR(20) NOT NULL DEFAULT 'hgb'"), ("last_eval", "JSON NULL"), ("chosen_by", "VARCHAR(50) NULL"),
+                         ("chosen_at", "DATETIME NULL"), ("chosen_reason", "VARCHAR(200) NULL")):
+            if col not in have:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE risk_models ADD COLUMN {col} {ddl}"))
+                done.append(f"risk_models.{col} 칸 추가")
     return done
 
 

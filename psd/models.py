@@ -187,11 +187,29 @@ class CycleResult(Base):
     part_type: Mapped[PartType] = relationship()
 
 
+class ForecastCheck(Base):
+    """부품수량 예측 점검(2026-12-20, psd/forecast_check.py): 한 해 부품 사용량을 그해가 시작되기 전에 얼마로 예측했나.
+    kind "live" = 그때 화면에 낸 예측(그해 1월 1일 전 마지막 것), "backtest" = 그해 전날까지의 기록만으로 나중에 다시 계산한 예측.
+    predicted = {범위("전체"·업체): {"mean", "lo", "hi"}} — 교체 + 단순교체 수."""
+
+    __tablename__ = "forecast_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target_year: Mapped[int] = mapped_column(index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    as_of: Mapped[dt.date] = mapped_column(Date)  # 예측에 쓴 마지막 기록 날
+    made_at: Mapped[dt.datetime] = mapped_column(DateTime)
+    data_key: Mapped[str] = mapped_column(String(300))  # 되짚기: 기록이 바뀌면 다시 계산
+    predicted: Mapped[dict] = mapped_column(JSON)
+
+
 class RiskModel(Base):
     """AI 고장 위험도 모델 버전(psd/risk.py, 2026-11-16 재학습 흐름). 학습할 때마다 1줄.
 
     새 모델은 지금 쓰는 모델(status="active")이 학습 때 못 본 최근 기간으로 둘을 함께 맞혀 보고,
     새 모델이 지지 않을 때만 바꿔 쓴다. 진 모델은 "rejected"로 남기고, 밀려난 모델은 "retired".
+    2026-12-20: 학습 때마다 모델 종류(algo)마다 1줄. 쓰는 모델은 담당자가 고른다 — 고를 수 있는 새 모델은 "candidate",
+    최소 기준·기준 방법에 못 미친 것은 "rejected". last_eval = 마지막 평가 점수(같은 기간으로 다시 채점하면 고친다).
     """
 
     __tablename__ = "risk_models"
@@ -208,6 +226,12 @@ class RiskModel(Base):
     metrics: Mapped[dict] = mapped_column(JSON)  # {"holdout": [from, to], "challenger", "champion", "baseline", ...}
     importance: Mapped[list] = mapped_column(JSON)
     file_name: Mapped[str] = mapped_column(String(100))
+    # 2026-12-20 — 예전 DB엔 없는 칸이라 서버가 켜질 때 더한다(psd/link.py ensure_schema)
+    algo: Mapped[str] = mapped_column(String(20), default="hgb", server_default="hgb")  # risk.ALGOS 키
+    last_eval: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {"auc", "top_k_precision", "lift", "base_rate", "holdout", "at"}
+    chosen_by: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 담당자가 골랐으면 그 사람
+    chosen_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    chosen_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class LinkedFile(Base):

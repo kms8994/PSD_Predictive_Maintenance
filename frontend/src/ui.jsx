@@ -8,20 +8,26 @@ export const Pill = ({ s, className = "" }) => <span className={`pill stp ${STAT
 
 // 판정은 주기 계산 결과라 상태색(빨강·노랑·초록)을 쓰지 않는다. "안전" 옆에 빨간 "짧음 확실"이 붙어 위험처럼 보였다
 export const JUDGE = {
-  같음: ["10년과 같음", "s-check", "비중을 어떻게 잡아도 10년과 0.5년 이내로 차이 납니다."],
-  짧음_확실: ["10년보다 짧음", "s-info", "원인 비중을 어떻게 잡아도 10년보다 짧습니다."],
-  김_확실: ["10년보다 김", "s-check", "원인 비중을 어떻게 잡아도 10년보다 깁니다. 10년보다 늦은 교체는 권고하지 않고 참고로만 보여 줍니다."],
-  불확실: ["10년 안팎", "s-check", "원인 비중에 따라 10년보다 짧게도, 길게도 나옵니다."],
-  날씨무관: ["날씨 보정 없음", "s-check", "날씨가 수명을 줄인다는 정량 근거를 찾지 못해 제조사 권장 10년을 씁니다."],
-  공식없음: ["기록으로 배움", "s-info", "이 부품은 수명을 계산할 공식이 없어 기준 10년을 약하게만 믿고, 고장 기록이 쌓일수록 기록 쪽으로 옮겨 갑니다(공식이 있는 부위보다 빨리 움직입니다)."],
+  같음: ["10년과 같음", "s-check", "원인 비중과 상관없이 10년과 0.5년 이내 차이"],
+  짧음_확실: ["10년보다 짧음", "s-info", "원인 비중과 상관없이 10년보다 짧음"],
+  김_확실: ["10년보다 김", "s-check", "원인 비중과 상관없이 10년보다 김 · 권장은 10년까지"],
+  불확실: ["10년 안팎", "s-check", "원인 비중에 따라 10년보다 짧거나 김"],
+  날씨무관: ["날씨 보정 없음", "s-check", "날씨 영향 근거 없음 → 권장 10년"],
+  공식없음: ["기록으로 배움", "s-info", "공식 없음 → 10년에서 출발, 기록 쌓일수록 기록 값으로"],
 };
+// 날씨 영향(2026-12-20): 이 역 날씨로 수명이 평균 날씨 역보다 몇 % 바뀌나(psd/calibrate.py wx_pct·wx_by). 3% 미만은 "—"
+export function WxTag({ c }) {
+  const p = c ? c.wx_pct : null;
+  if (p == null || Math.abs(p) < 3) return <span className="muted">—</span>;
+  return <span className={p < 0 ? "wxneg" : "wxpos"}>{c.wx_by ? c.wx_by + " · " : ""}수명 {p > 0 ? "+" : "−"}{Math.abs(Math.round(p))}%</span>;
+}
 export const JPill = ({ j }) => <span className={"pill " + JUDGE[j][1]}>{JUDGE[j][0]}</span>;
 
 // 범례: 앞으로 6개월 안 고장 가능성 기준(AI 관리에서 바꿀 수 있다). extra = 끝에 덧붙일 것
 export function Legend({ checkN = 0, extra = null }) {
   const d = catalog.statusDefault;
   return (
-    <div className="legend"><span className="small muted">앞으로 6개월 안 고장 가능성</span>
+    <div className="legend"><span className="small muted">설정 수명기준 내 고장 가능성</span>
       <Pill s="빨강" /><span className="muted">{pct(d.high_prob)} 이상</span>
       <Pill s="노랑" /><span className="muted">{pct(d.mid_prob)} 이상</span>
       <Pill s="초록" /><span className="muted">그 아래</span>
@@ -72,14 +78,6 @@ export const keyClick = f => ({ onClick: f, onKeyDown: e => { if (e.key === "Ent
 
 // 마우스를 올리면(또는 키보드 포커스) 뜨는 작은 상자(Tip.jsx): 제목 t, 줄 r = [[이름, 값]]
 export const tip = (t, r) => ({ "data-tip": JSON.stringify({ t, r }) });
-
-// 역마다 높음·보통 부품이 차지하는 몫(나머지 회색 = 낮음)
-export function MiniBar({ c }) {
-  const all = c.빨강 + c.확인_필요 + c.노랑 + c.초록;
-  if (!all) return null;
-  const seg = (n, cls) => n ? <i className={cls} style={{ width: Math.max(n / all * 100, 1.5).toFixed(1) + "%" }}></i> : null;
-  return <span className="mbar" aria-hidden="true">{seg(c.빨강, "r")}{seg(c.노랑, "y")}</span>;
-}
 
 // 보고서 내려받기: 범위(전체 역·역 하나)와 형식(엑셀·PDF). fixedSt가 있으면 그 역 보고서만
 const reportUrl = (st, fmt) => fmt === "pdf" ? (st ? `/api/stations/${st}/report.pdf` : "/api/report.pdf") : "/api/report" + (st ? "?station_id=" + st : "");

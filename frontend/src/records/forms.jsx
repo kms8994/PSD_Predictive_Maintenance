@@ -89,25 +89,21 @@ export function UploadForm({ linked, openDefault, who, setWho, onCompared, onPic
   const form = (
     <form className="panel form" id="xlsxform" noValidate hidden={linked} onSubmit={submit}>
       <div className="headrow"><h2>정비기록 엑셀 올리기</h2><a className="linkbtn" href="/api/replacement-records/template" download>빈 양식 내려받기 ›</a></div>
-      <p className="small muted">누적 파일을 통째로 올리면 비교해 보여 주고, "반영하기"를 눌러야 저장합니다.</p>
+      <p className="small muted">올리면 비교 → "반영하기"를 눌러야 저장</p>
       <label className={"drop" + (over ? " over" : "") + (picked ? " has" : "")}
         onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={e => { e.preventDefault(); setOver(false); const file = e.dataTransfer.files[0]; if (file) pick(file); }}>
         <input type="file" accept=".xlsx" className="vh" onChange={e => pick(e.target.files[0] || null)} />
-        <b>{picked ? `${picked.name} — "비교하기"를 누르세요` : "엑셀 파일을 여기에 끌어다 놓거나, 눌러서 고르세요"}</b>
+        <b>{picked ? `${picked.name} — "비교하기"를 누르세요` : "엑셀 파일을 끌어다 놓거나 눌러서 고르기"}</b>
         <span className="small muted">.xlsx · 코레일 장애 이력 양식 그대로</span></label>
       <details className="more"><summary>작성 규칙</summary><ul className="small muted" style={{ margin: 0, paddingLeft: 20 }}>
-        <li><b>현장에서 쓰는 코레일 "장애 이력 관리 현황" 양식 파일을 그대로 올리면 됩니다.</b> "고장현황 전체" 시트에서 머리글 줄(양식은 12행)을 찾아 그 아래를 읽고, 수식만 깔린 빈 줄과 동해선이 아닌 줄은 건너뜁니다.</li>
-        <li>꼭 있어야 하는 칸: 년도·월·일, 역, 장애인지, 장애부위②(소분류), 조치사항. 문마다 있는 소분류(구동부·가이드레일·DCU 등)는 승강장 선로(예: "상본선(#3)")와 출입문(예: "2-1")도 적습니다.</li>
-        <li>이미 들어간 줄은 그대로 넘어가고 새로 적은 줄만 들어갑니다. 같은 파일을 다시 올려도 기록이 늘지 않습니다.</li>
-        <li>장애인지: <b>사후조치</b> = 신고를 받고 출동해 조치(고장으로 셈) · <b>사전조치</b> = 점검 중 발견하거나 미리 조치.</li>
-        <li>조치사항: <b>교체</b>(주요 부품) · <b>단순교체</b>(부속 부품) · <b>수리</b> · <b>조정</b> · <b>리셋</b> · <b>기타</b>. 장애형태(장애/보수/예방보수)는 조치사항으로 정해집니다 — 규칙과 다르게 적혀 있으면 받되 경고로 알려 줍니다.</li>
-        <li>교체주기 계산에서는 <b>사후조치</b>를 고장 한 번으로 셉니다. 설치일(새 수명 시작)은 <b>교체</b>일 때만 바뀌고, 단순교체·수리·조정·리셋·기타는 부품이 새것이 되지 않습니다.</li>
-        <li>기록에 처음 나온 부본선(상부본선·하부본선)은 그 선로의 문을 자동으로 만듭니다. 본부·PSD설치·설치년도·업체 칸은 역 정보로 저장합니다.</li>
-        <li>잘못 적은 기록은 엑셀에서 고치거나 지운 뒤 다시 올립니다. 엑셀에서 지운 줄은 프로그램에서도 지웁니다.</li>
-        <li>비교는 파일에 나온 역들의, 파일의 가장 이른 날짜~가장 늦은 날짜 사이 기록하고만 합니다. 누적 파일이면 전체, 한 달 파일이면 그 달만 봅니다.
-          한 달 파일에 옛날 기록을 고친 줄을 섞으면 범위가 그 날짜까지 넓어지니, 옛날 기록은 누적 파일에서 고쳐 올리세요.</li>
-        <li>틀린 줄은 빼고 나머지를 넣으며, 뺀 줄은 몇 행인지 알려 줍니다.</li></ul></details>
+        <li>코레일 "장애 이력 관리 현황" 양식 그대로 · "고장현황 전체" 시트를 읽음</li>
+        <li>필수 칸: 년도·월·일, 역, 장애인지, 장애부위②, 조치사항 · 문 부품은 선로(예: 상본선(#3))·출입문(예: 2-1)도</li>
+        <li><b>사후조치</b> = 고장으로 셈 · <b>사전조치</b> = 점검 중 미리 조치</li>
+        <li>조치사항: 교체·단순교체·수리·조정·리셋·기타 · <b>교체</b>만 새 부품(수명 다시 시작)</li>
+        <li>같은 파일 다시 올려도 중복 없음 · 엑셀에서 지운 줄은 프로그램에서도 지움</li>
+        <li>비교 범위 = 파일 속 역·날짜 범위 · 옛 기록 수정은 누적 파일로</li>
+        <li>틀린 줄은 빼고 넣음 · 뺀 행 번호 알림</li></ul></details>
       <label className="small muted">올리는 사람 <input type="text" value={who} onChange={e => setWho(e.target.value)} maxLength={50} placeholder="이름(선택) — 업로드 이력에 남습니다" style={{ minWidth: 240 }} /></label>
       {err && <p className="err">{err}</p>}
       <button className="btn" type="submit" disabled={busy || !picked}>{busy ? "비교하는 중..." : "비교하기"}</button>

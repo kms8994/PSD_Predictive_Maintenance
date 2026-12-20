@@ -93,7 +93,7 @@ export default function LinkPanel({ lk: st, onPreview, onOpen, onUnlinked, onCan
 
   const body = <>
     {st.path ? !editing && <LinkStatus st={st} onOpen={onOpen} onChange={startEdit} onUnlinked={onUnlinked} />
-      : <p className="small muted" style={{ margin: 0 }}>현장 장애 이력 엑셀을 고르면 바로 연동·반영합니다. 그다음부터는 엑셀을 저장할 때마다 바뀐 내용을 알려 줍니다.</p>}
+      : <p className="small muted" style={{ margin: 0 }}>장애 이력 엑셀 고르기 → 바로 반영 · 이후 저장할 때마다 바뀐 내용 알림</p>}
     <form className="filters" hidden={!showForm} noValidate onSubmit={e => { e.preventDefault(); preview(path.trim()); }}>
       <button className="btn" type="button" title="이 PC에서 파일 고르기 창을 엽니다" disabled={browsing} onClick={browse}>{browsing ? "창에서 고르는 중..." : "파일 고르기"}</button>
       <span className="small muted">또는 경로 적기</span>

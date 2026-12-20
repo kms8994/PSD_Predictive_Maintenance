@@ -92,6 +92,8 @@ W_PRIOR_ZERO_HUMID = 0.4  # 습기만 현장 의견대로 조금 기울임
 W_MAX_TOTAL = 0.8  # 민감도 합 상한(나이 먹는 속도가 음수가 되지 않게)
 WEATHER_MIN_FAILURES = 15  # 이보다 고장이 적은 소분류는 재지 않는다
 WEATHER_FORMULAS = ("dcm", "motor", "humid")  # 날씨 공식이 이미 있는 소분류 — 공식으로만(두 번 넣지 않게)
+WX_LABEL = {"humid": ("습함", "덜 습함"), "heat": ("더움", "덜 더움"), "cold": ("추움", "덜 추움"), "wind": ("바람 셈", "바람 약함")}  # 화면 말(평균보다 센/약한)
+FORMULA_WX = {"motor": "기온", "humid": "습도", "dcm": "기온·습도"}  # 날씨 공식이 보는 날씨
 RANGE_PROB = 0.8  # lo~hi는 80% 범위
 N_DRAWS = 4000  # 범위를 낼 때 사후분포에서 뽑는 수(시드 고정이라 같은 기록이면 같은 범위)
 
@@ -119,6 +121,9 @@ class Calibrated:
     prior_weight: float = PRIOR_FAILURES  # 사전값의 무게(고장 몇 건만큼 공식을 믿었나, 사후 평균)
     weather: dict | None = None  # 이 소분류의 날씨 민감도(전 역 공통): {"estimated", "reason", "w": {묶음: 값}, "p": {묶음: P(w>0)}, "off": [...]}
     speed: float = 1.0  # 이 역의 평균 나이 먹는 속도(1 + Σ w × (역 평균 점수 − 1)). 달력 주기 = 유효 주기 ÷ speed
+    # 2026-12-20 화면용: 이 역 날씨가 평균 날씨의 역보다 수명을 몇 % 바꾸나(날씨 공식 × 기록으로 배운 민감도)와 가장 큰 원인
+    wx_pct: float = 0.0
+    wx_by: str | None = None
     # 담당자 기준(status_settings 표, 2026-11-28). 수동 주기를 두면 years·raw·범위가 그 값이 되고, 학습값은 learned_years에 남는다
     high_prob: float = 0.25  # 앞으로 6개월 안 고장 가능성이 이 이상이면 "높음"(psd/status.py)
     mid_prob: float = 0.10  # 이 이상이면 "보통"
@@ -448,15 +453,18 @@ def data_version(session: Session, today: date) -> tuple:
 
 
 def calibration_map(session: Session, today: date | None = None, station_id: int | None = None,
-                    use_cache: bool = True) -> dict[tuple[int, str], Calibrated]:
+                    use_cache: bool = True, upto: date | None = None) -> dict[tuple[int, str], Calibrated]:
     """역 x 부품 종류마다 기록을 반영한 주기.
 
     현황 화면은 API 세 개가 동시에 이걸 부르므로, 기록이 그대로면 마지막 결과를 다시 쓴다.
     업로드 전후 비교처럼 아직 커밋 안 된 상태를 봐야 할 때는 use_cache=False로 부른다.
     β를 전 역 기록으로 함께 추정하므로 한 역만 물어도 전 역을 계산한다.
+    upto: 그날까지의 기록만 본다(예측 되짚기, psd/forecast_check.py). 이때는 캐시를 쓰지 않는다.
     """
     today = today or date.today()
-    if use_cache:
+    if upto is not None:
+        full = _compute(session, today, upto)
+    elif use_cache:
         key = data_version(session, today)
         with _cache_lock:
             if _cache.get("key") != key:
@@ -467,11 +475,13 @@ def calibration_map(session: Session, today: date | None = None, station_id: int
     return full if station_id is None else {k: v for k, v in full.items() if k[0] == station_id}
 
 
-def _compute(session: Session, today: date) -> dict[tuple[int, str], Calibrated]:
+def _compute(session: Session, today: date, upto: date | None = None) -> dict[tuple[int, str], Calibrated]:
     formula = {(cr.station_id, cr.part_type_code): cr.base_years for cr in session.execute(select(CycleResult)).scalars()}
     rec_q = (select(ReplacementRecord.station_id, ReplacementRecord.door_id, ReplacementPart.part_type_code,
                     ReplacementRecord.replaced_on, ReplacementRecord.reason, ReplacementRecord.action)
              .join(ReplacementPart, ReplacementPart.record_id == ReplacementRecord.id))
+    if upto is not None:
+        rec_q = rec_q.where(ReplacementRecord.replaced_on <= upto)
     records: dict[tuple[int, int | None, str], list[tuple[date, str, str]]] = {}
     for sid, door_id, code, replaced_on, reason, action in session.execute(rec_q):
         records.setdefault((sid, door_id, code), []).append((replaced_on, reason, action))
@@ -545,11 +555,17 @@ def _compute(session: Session, today: date) -> dict[tuple[int, str], Calibrated]
         v, x, x_cal = sg.ages(cum, w) if cum else sg.ages({}, {})
         fits = _fit_arrays(F, sg.g, v, x, sg.failed, x_cal, bias_sigma=sigma)
         for k, fit in zip(keys, fits):
-            speed = 1.0 + sum(wb * (mean_stress[b][row[k[0]]] - 1) for b, wb in w.items()) if w else 1.0
-            speed = max(float(speed), 0.2)
+            contrib = {b: wb * (mean_stress[b][row[k[0]]] - 1) for b, wb in w.items()} if w and mean_stress else {}
+            speed = max(float(1.0 + sum(contrib.values())), 0.2)
             raw = fit.raw_years / speed
+            # 날씨 영향: 공식 부품은 공식 값 ÷ 권장 10년(24개 역 평균 날씨 = 10년), 나머지는 1 ÷ 닳는 속도
+            if formula_of.get(code) in WEATHER_FORMULAS:
+                wx, by = formula[k] / 10.0, FORMULA_WX.get(formula_of[code])
+            else:
+                top = max(contrib, key=lambda b: abs(contrib[b])) if contrib else None
+                wx, by = 1.0 / speed, (WX_LABEL[top][int(contrib[top] < 0)] if top and abs(contrib[top]) >= 0.02 else None)
             out[k] = replace(fit, years=min(raw, MAX_YEARS), raw_years=raw, lo_years=fit.lo_years / speed, hi_years=fit.hi_years / speed,
-                             weather=info, speed=round(speed, 4))
+                             weather=info, speed=round(speed, 4), wx_pct=round((wx - 1) * 100, 1), wx_by=by)
     rules = status_rules(session)
     type_failures: dict[str, int] = {}
     for (_sid, code), c in out.items():

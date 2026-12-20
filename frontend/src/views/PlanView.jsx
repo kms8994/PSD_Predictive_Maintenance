@@ -11,7 +11,8 @@ function usageYears(u) {
   const y0 = Math.min(...u.actual.map(r => r[0]), u.forecast_year);
   return Array.from({ length: u.forecast_year - y0 + 1 }, (_, i) => y0 + i);
 }
-function usageBars(u, mode, year) {
+// y0~y1: 연도별은 막대 = 해, 달별·역별은 그 기간을 더한다(표 기간 고르기, 2026-12-20)
+function usageBars(u, mode, y0, y1) {
   const vend = Object.fromEntries(u.stations.map(s => [s.id, s.vendor]));
   const pname = Object.fromEntries(u.parts.map(p => [p.code, p.name]));
   const sname = Object.fromEntries(u.stations.map(s => [s.id, s.name]));
@@ -36,9 +37,7 @@ function usageBars(u, mode, year) {
   };
   let bars = [];
   if (mode === "year") {
-    // 고른 해(없으면 예상 해)까지 최근 YEAR_SPAN년
-    const all = usageYears(u), fy = u.forecast_year;
-    const y1 = all.includes(year) ? year : fy, y0 = Math.max(all[0], y1 - YEAR_SPAN + 1);
+    const fy = u.forecast_year;
     for (let y = y0; y <= y1; y++) bars.push(mk(`${y}년`));
     u.actual.forEach(([y, , sid, code, n]) => { if (y >= y0 && y <= y1) add(bars[y - y0], vend[sid] || "", code, n, 0, sid); });
     const thisIn = u.this_year >= y0 && u.this_year <= y1 && u.this_year < fy;
@@ -50,13 +49,13 @@ function usageBars(u, mode, year) {
     if (u.totals.this_year != null && thisIn) bars[u.this_year - y0].shown = u.totals.this_year;
   } else if (mode === "month") {
     for (let m = 1; m <= 12; m++) bars.push(mk(`${m}월`));
-    u.actual.filter(r => r[0] === year).forEach(([, m, sid, code, n]) => add(bars[m - 1], vend[sid] || "", code, n, 0, sid));
-    if (year === u.forecast_year) Object.entries(u.forecast.monthly).forEach(([v, m]) => Object.entries(m).forEach(([code, arr]) => arr.forEach((e, i) => spread(bars[i], v, code, e))));
+    u.actual.filter(r => r[0] >= y0 && r[0] <= y1).forEach(([, m, sid, code, n]) => add(bars[m - 1], vend[sid] || "", code, n, 0, sid));
+    if (u.forecast_year >= y0 && u.forecast_year <= y1) Object.entries(u.forecast.monthly).forEach(([v, m]) => Object.entries(m).forEach(([code, arr]) => arr.forEach((e, i) => spread(bars[i], v, code, e))));
   } else {
     bars = u.stations.map(s => ({ ...mk(s.name), vendor: s.vendor, st: s.id }));
     const idx = Object.fromEntries(u.stations.map((s, i) => [s.id, i]));
-    u.actual.filter(r => r[0] === year).forEach(([, , sid, code, n]) => { if (sid in idx) add(bars[idx[sid]], vend[sid] || "", code, n, 0); });
-    if (year === u.forecast_year) u.forecast.by_station.forEach(([sid, code, e]) => { if (sid in idx) add(bars[idx[sid]], vend[sid] || "", code, 0, e); });
+    u.actual.filter(r => r[0] >= y0 && r[0] <= y1).forEach(([, , sid, code, n]) => { if (sid in idx) add(bars[idx[sid]], vend[sid] || "", code, n, 0); });
+    if (u.forecast_year >= y0 && u.forecast_year <= y1) u.forecast.by_station.forEach(([sid, code, e]) => { if (sid in idx) add(bars[idx[sid]], vend[sid] || "", code, 0, e); });
   }
   bars.sname = sname;
   bars.forEach(b => {
@@ -70,9 +69,9 @@ function usageBars(u, mode, year) {
       .filter(x => x.n >= 0.5).sort((x, y) => (prank[x.code] ?? 999) - (prank[y.code] ?? 999))]));
     b.prank = prank; b.pname = pname;
   });
-  const note = mode === "month" && year === endY && endM < 12
-    ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${endM + 1}~12월은 비어 있습니다(연도별의 ${year}년 막대엔 남은 기간 예상이 빗금으로 들어 있습니다).`
-    : mode === "station" && year === endY ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${year}년은 그때까지의 실제 사용만 셉니다.` : "";
+  const note = mode === "month" && y1 === endY && y0 === y1 && endM < 12
+    ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${endM + 1}~12월은 비어 있습니다(연도별의 ${endY}년 막대엔 남은 기간 예상이 빗금으로 들어 있습니다).`
+    : mode !== "year" && endY >= y0 && endY <= y1 && endY < u.forecast_year ? `기록은 ${fmtDateKR(u.data_end)}까지라 ${endY}년은 그때까지의 실제 사용만 셉니다.` : "";
   return { bars, note };
 }
 function niceMax(v) {
@@ -252,6 +251,36 @@ function YearPick({ years, year, label, tag, pick }) {
   );
 }
 
+// 예측 점검(2026-12-20 사용자: 수량 예측 점수를 보이고 계속 볼 수 있게, psd/forecast_check.py). 그해 시작 전 예측 vs 실제.
+// 해마다 저절로 한 줄씩 는다(내년 예측을 낼 때마다 저장 → 그해가 끝나면 실제와 비교). 지난해는 그 전해 말까지 기록으로 되짚기
+function ForecastCheck({ nonce }) {
+  const load = useLoad(() => api("/api/budget-check"), [nonce]);
+  const [scope, setScope] = useState("전체");
+  return <div className="panel" id="fcheck">
+    <Loaded load={load}>{c => {
+      if (!c.rows.length) return <p className="small muted">기록이 쌓이면 표시</p>;
+      const sc = c.scopes.includes(scope) ? scope : "전체";
+      const done = c.rows.filter(r => r.complete && r.error[sc] != null);
+      const avg = done.length ? done.reduce((x, r) => x + Math.abs(r.error[sc]), 0) / done.length : null;
+      const n = v => Math.round(v).toLocaleString() + "개";
+      const sign = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)) + "%";
+      return <>
+        <div className="headrow"><div><h3 style={{ margin: 0 }}>예측 점검</h3>
+          <span className="small muted">그해 시작 전 예측 vs 실제{avg != null && <> · 평균 오차 <b>{Math.round(avg)}%</b>({done.length}년)</>}</span></div>
+          <div className="filters"><div className="seg" role="group" aria-label="업체">{c.scopes.map(k =>
+            <button key={k} type="button" className="segbtn" aria-pressed={k === sc} onClick={() => setScope(k)}>{k}</button>)}</div></div></div>
+        <div className="scroll"><table className="ptable"><thead><tr><th>해</th><th title="교체 + 단순교체 · 괄호 = 80% 범위">예측</th><th>실제</th><th title="(예측 − 실제) / 실제">오차</th></tr></thead>
+          <tbody>{c.rows.map(r => { const p = r.predicted[sc], a = r.actual && r.actual[sc] != null ? r.actual[sc] : r.actual ? 0 : null; return <tr key={r.year}>
+            <td className="num">{r.year}{r.kind === "backtest" && <span className="small muted" title={`${r.year - 1}년 말까지 기록으로 다시 계산`}> 되짚기</span>}</td>
+            <td className="num">{p ? <>약 {n(p.mean)} <span className="small muted">({p.lo.toLocaleString()}~{p.hi.toLocaleString()})</span></> : "-"}</td>
+            <td className="num">{a == null ? <span className="muted">-</span> : <>{n(a)}{!r.complete && <span className="small muted"> (~{c.data_end.slice(5).replace("-", ".")})</span>}</>}</td>
+            <td className="num">{r.error[sc] == null ? <span className="muted">-</span> : <><b>{sign(r.error[sc])}</b>{r.inside[sc] === false && <span className="small muted"> 범위 밖</span>}</>}</td></tr>; })}
+          </tbody></table></div>
+      </>;
+    }}</Loaded>
+  </div>;
+}
+
 export default function PlanView({ view, nonce }) {
   const load = useLoad(() => Promise.all([api("/api/budget-plan"), api("/api/usage-chart")]), [nonce]);
   return <Loaded load={load}>{([r, u]) => {
@@ -262,16 +291,26 @@ export default function PlanView({ view, nonce }) {
     const mode = modes.some(m => m[0] === view.bmode) ? view.bmode : "year";
     const years = usageYears(u);
     const year = years.includes(view.byear) ? view.byear : u.forecast_year;
-    const { bars, note } = usageBars(u, mode, year);
-    const ytag = y => y === u.forecast_year ? <span className="small muted"> 예상</span> : y === u.this_year ? <span className="small muted"> ~{u.data_end.slice(5).replace("-", "/")}</span> : null;
     const yFrom = Math.max(years[0], year - YEAR_SPAN + 1);
+    const { bars, note } = mode === "year" ? usageBars(u, "year", yFrom, year) : usageBars(u, mode, year, year);
+    const ytag = y => y === u.forecast_year ? <span className="small muted"> 예상</span> : y === u.this_year ? <span className="small muted"> ~{u.data_end.slice(5).replace("-", "/")}</span> : null;
     const title = mode === "year" ? `연도별 부품 사용 ${yFrom}~${year}` : mode === "month" ? `${year}년 달별 부품 사용` : `${year}년 역별 부품 사용`;
     const sub = mode === "station" ? "가로 = 역, 세로 = 그 역에서 쓴 부품 수 · 막대 색 = 그 역 업체" : mode === "month" ? "가로 = 달, 세로 = 쓴 부품 수 · 업체별로 쌓음" : "가로 = 연도, 세로 = 쓴 부품 총수 · 업체별로 쌓음";
     const tscopes = ["전체", ...u.vendors];
     const tscope = tscopes.includes(view.tscope) ? view.tscope : "전체";
     const trow = mode !== "station" && view.trow === "station" ? "station" : "part";
-    const tb = usageTable(bars, mode, u, tscope, trow);
-    const csvName = `부품사용_${mode === "year" ? "연도별" : mode === "month" ? year + "년_달별" : year + "년_역별"}_${trow === "station" ? "역" : "부품"}${tscope === "전체" ? "" : "_" + tscope}.csv`;
+    // 표 기간(2026-12-20 사용자: 연 단위로 정하고 바꿀 수 있게). 안 정했으면 그래프와 같은 기간. 달별·역별은 기간을 더한다
+    const [d0, d1] = mode === "year" ? [yFrom, year] : [year, year];
+    let t0 = years.includes(view.ty0) ? view.ty0 : d0, t1 = years.includes(view.ty1) ? view.ty1 : d1;
+    if (t0 > t1) [t0, t1] = [t1, t0];
+    const tsame = t0 === d0 && t1 === d1, tbars = tsame ? { bars, note } : usageBars(u, mode, t0, t1);
+    const tb = usageTable(tbars.bars, mode, u, tscope, trow);
+    const tspan = t0 === t1 ? `${t0}년` : `${t0}~${t1}년`;
+    const mname = modes.find(m => m[0] === mode)[1];
+    const csvName = `부품사용_${tspan}_${mname}_${trow === "station" ? "역" : "부품"}${tscope === "전체" ? "" : "_" + tscope}.csv`;
+    const ysel = (key, cur, label) => <select aria-label={label} value={cur} onChange={e => set(key, Number(e.target.value))}>{years.map(y =>
+      <option key={y} value={y}>{y}{y === u.forecast_year ? " (예측)" : y === u.this_year ? ` (~${u.data_end.slice(5).replace("-", "/")})` : ""}</option>)}</select>;
+    const chartSet = (k, v) => pushView({ ...view, [k]: v, ty0: undefined, ty1: undefined });  // 그래프를 바꾸면 표도 그래프 기간으로
     // 줄 바꾸기와 업체 거르기를 세로선으로 나눈다(이름표는 빼 달라고 함)
     const tSeg = (key, opts, cur, label) => <div className="tgroup"><div className="seg" role="group" aria-label={label}>{opts.map(([k, l]) =>
       <button key={k} type="button" className="segbtn" aria-pressed={k === cur} onClick={() => set(key, k)}>{l}</button>)}</div></div>;
@@ -281,28 +320,30 @@ export default function PlanView({ view, nonce }) {
         {/* 2026-12-18: 이 탭의 답(내년에 몇 개)을 맨 위 한 줄로. 그래프·표는 그 근거 */}
         {u.totals.next != null && <div className="panel"><span className="small muted">{u.forecast_year}년에 필요한 부품(교체·단순교체)</span>
           <div style={{ fontSize: 28, fontWeight: 700, margin: "2px 0" }}>약 {Math.round(u.totals.next).toLocaleString()}개</div>
-          <span className="small muted">{u.totals.this_year != null ? `올해(${u.this_year}년) 약 ${Math.round(u.totals.this_year).toLocaleString()}개 · ` : ""}부품별·업체별 수량은 아래 표, 자세한 내용은 "{Y}년 예상 엑셀"</span></div>}
+          <span className="small muted">{u.totals.this_year != null ? `올해(${u.this_year}년) 약 ${Math.round(u.totals.this_year).toLocaleString()}개 · ` : ""}역별 날씨 반영(평년 날씨 기준)</span></div>}
         <div className="panel" id="usage">
-          <div className="headrow"><div><h3 style={{ margin: 0 }}>{title}</h3><span className="small muted">막대 = 쓴 부품 수 · 빗금은 예상 · 막대를 누르면 부품별</span></div>
+          <div className="headrow"><div><h3 style={{ margin: 0 }}>{title}</h3><span className="small muted">막대를 누르면 부품별</span></div>
             <div className="filters"><div className="seg" role="group" aria-label="보기">{modes.map(([k, l]) =>
-              <button key={k} type="button" className="segbtn" aria-pressed={k === mode} onClick={() => set("bmode", k)}>{l}</button>)}</div></div></div>
-          <YearPick years={years} year={year} label={mode === "year" ? "마지막 해" : "연도"} tag={ytag} pick={y => set("byear", y)} />
-          <div className="ulegend small"><span><i className="sw v1"></i>업체 1</span><span><i className="sw v2"></i>업체 2</span><span><i className="sw v1 est"></i><i className="sw v2 est"></i>빗금 = 아직 안 온 기간의 예상</span></div>
+              <button key={k} type="button" className="segbtn" aria-pressed={k === mode} onClick={() => chartSet("bmode", k)}>{l}</button>)}</div></div></div>
+          <YearPick years={years} year={year} label={mode === "year" ? "마지막 해" : "연도"} tag={ytag} pick={y => chartSet("byear", y)} />
+          <div className="ulegend small"><span><i className="sw v1"></i>업체 1</span><span><i className="sw v2"></i>업체 2</span><span><i className="sw v1 est"></i><i className="sw v2 est"></i>빗금 = 향후 수량 예측</span></div>
           <UsageChart key={mode + year} bars={bars} mode={mode} vendors={u.vendors} />
           {note && <p className="small muted" style={{ margin: 0 }}>{note}</p>}
         </div>
         <div className="panel" id="utable">
-          <div className="headrow"><div><h3 style={{ margin: 0 }}>표 — {title.replace(" 부품 사용", "")}</h3><span className="small muted">위 그래프와 같은 숫자 · "약"이 붙은 칸은 예상</span></div>
-            <div className="filters tctl">{mode !== "station" && tSeg("trow", [["part", "부품별"], ["station", "역별"]], trow, "줄")}{tSeg("tscope", tscopes.map(k => [k, k]), tscope, "업체")}</div></div>
+          <div className="headrow"><div><h3 style={{ margin: 0 }}>표 — {tspan} {mname}</h3><span className="small muted">"약"이 붙은 칸은 예측{mode !== "year" && t0 !== t1 ? " · 기간을 더한 값" : ""}</span></div>
+            <div className="filters tctl"><div className="tgroup"><span className="small muted">기간</span>{ysel("ty0", t0, "표 시작 해")}<span className="small muted">~</span>{ysel("ty1", t1, "표 끝 해")}</div>{mode !== "station" && tSeg("trow", [["part", "부품별"], ["station", "역별"]], trow, "줄")}{tSeg("tscope", tscopes.map(k => [k, k]), tscope, "업체")}</div></div>
           {tb.html}
+          {!tsame && tbars.note && <p className="small muted" style={{ margin: 0 }}>{tbars.note}</p>}
           <div className="filters" style={{ justifyContent: "flex-end" }}><button type="button" className="btn ghost" onClick={() => downloadCsv(tb.csv, csvName)}>이 표 엑셀로 받기</button>
             <a className="btn ghost" href="/api/budget-plan/export" download style={{ textDecoration: "none" }} title={`${Y}년 예상: 전체·업체별 시트, 역별 시트, 80% 범위, 방법 설명`}>{Y}년 예상 엑셀(자세히)</a></div>
         </div>
+        <ForecastCheck nonce={nonce} />
         <details className="more"><summary className="small">어떻게 셌나</summary><ul className="small muted" style={{ margin: "6px 0 0", paddingLeft: 20 }}>
-          <li>부품 사용 = 조치가 <b>교체</b>(주요 부품) 또는 <b>단순교체</b>(부속 부품)인 건수. 수리·조정·리셋은 부품을 사지 않는 것으로 봅니다.</li>
-          <li>지난 해는 정비 기록 그대로입니다. 올해 남은 기간과 {Y}년은 모델 예상(빗금)입니다: 부품 하나하나를 지금 나이에서 출발시켜, 기록으로 배운 수명(역 × 부품, 날씨 반영)으로 500번 굴려 본 평균입니다. 고장 나면 그 부품의 지난 조치 비율대로 교체·수리를 고르고, 수리면 나이가 그대로라 다시 빨리 고장 납니다.</li>
-          <li>{Y}년 달별은 한 해 합계를 "고장분석" 탭에서 잰 달별 차이로 나눴습니다{r.seasonal ? "" : "(지금은 잴 수 없어 고르게 나눔)"}. 사전조치 교체는 지난 1년 비율로 더합니다.</li>
-          <li>사전조치가 나이를 되돌리는 효과는 넣지 않아 조금 많게 나올 수 있습니다. 더미 기록이면 시뮬레이터 가정이 맞을 때의 값입니다.</li>
+          <li>부품 사용 = 교체 + 단순교체 (수리·조정·리셋 제외)</li>
+          <li>지난해 = 정비 기록 · 올해 남은 기간·{Y}년 = 예측(역 날씨 반영 수명으로 500번 모의한 평균)</li>
+          <li>달별 = 고장분석의 달별 차이로 나눔{r.seasonal ? "" : "(지금은 고르게)"} · 사전조치 교체 = 지난 1년 비율</li>
+          <li>사전조치의 수명 회복 효과는 미반영 → 조금 많게 나올 수 있음</li>
         </ul></details>
       </section>
     );

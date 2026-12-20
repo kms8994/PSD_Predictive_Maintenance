@@ -156,3 +156,48 @@ def test_run_retrain_with_pretrained_base_on_synthetic_history(monkeypatch):
     pre = risk.new_model().fit(*_toy(seed=2))
     r = risk.run_retrain(FB(), None, pre)
     assert isinstance(r["model"], risk.ContinuedModel) and r["model"].base is pre and r["metrics"]["challenger"]["auc"] > 0.7
+
+
+def test_every_algo_learns_pickles_and_fits_features():
+    """모델 종류 3가지(2026-12-20)가 다 학습·저장되고 지금 특징 목록과 맞는다. 이어서(ContinuedModel)도 종류를 따른다."""
+    from sklearn.metrics import roc_auc_score
+
+    X, y = _toy()
+    for algo in risk.ALGOS:
+        m = risk.new_model(algo).fit(X, y)
+        assert roc_auc_score(y, m.predict_proba(X)[:, 1]) > 0.8, algo
+        assert risk.compatible(m)
+        again = pickle.loads(pickle.dumps(m))
+        assert np.allclose(again.predict_proba(X[:20]), m.predict_proba(X[:20]))
+    base = risk.new_model().fit(*_toy(seed=1))
+    c = risk.ContinuedModel(base, "logit").fit(X, y)
+    assert type(c.head_[-1]).__name__ == "LogisticRegression"
+
+
+def test_run_retrain_scores_every_algo_on_the_same_period(monkeypatch):
+    X, y = _toy(6000)
+    snaps = [date(2023, m, 1) for m in range(1, 13)] + [date(2024, m, 1) for m in range(1, 13)]
+    t = np.repeat([d.toordinal() for d in snaps], len(y) // len(snaps))
+    n = len(t)
+
+    class FB:
+        def data_end(self):
+            return date(2025, 1, 1)
+
+        def dataset(self, ss):
+            keep = np.isin(t, [d.toordinal() for d in ss])
+            return X[:n][keep], y[:n][keep], t[keep]
+
+    monkeypatch.setattr(risk, "label_complete_snapshots", lambda end: snaps)
+    r = risk.run_retrain(FB(), None)
+    assert [c["algo"] for c in r["candidates"]] == list(risk.ALGOS)
+    assert len({tuple(c["metrics"]["holdout"]) for c in r["candidates"]}) == 1  # 같은 기간으로 채점
+    assert r["best"] == max(r["candidates"], key=lambda c: c["score"]["auc"])["algo"]
+    ev = risk.eval_of(r["candidates"][0]["score"], r["holdout"], date(2025, 1, 2))
+    assert ev["holdout"] == r["candidates"][0]["metrics"]["holdout"] and 0 < ev["auc"] <= 1
+
+
+def test_select_unknown_model_is_refused(client):
+    r = client.post("/api/risk-models/999999/select", json={"chosen_by": "시험"})
+    assert r.status_code == 400 and "없습니다" in r.json()["detail"]
+    assert client.post("/api/risk-models/1/select", json={"chosen_by": " "}).status_code == 400

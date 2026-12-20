@@ -25,6 +25,8 @@ export function encodeView(v) {
       if (v.trow === "station") q.set("r", "station");
       if (v.bmode && v.bmode !== "year") q.set("m", v.bmode);
       if (v.byear) q.set("y", v.byear);
+      if (v.ty0) q.set("t0", v.ty0);
+      if (v.ty1) q.set("t1", v.ty1);
       break;
     case "records":
       path = "/records";
@@ -105,7 +107,8 @@ function decodeBase() {
     }
     case "plan":
     case "volume":  // 예전 주소(#/volume = 분기별 표, span=12m·3y·5y·budget)도 여기로
-      return { name: "plan", tscope: q.get("t") || q.get("scope") || undefined, trow: q.get("r") || undefined, bmode: q.get("m") || undefined, byear: Number(q.get("y")) || undefined };
+      return { name: "plan", tscope: q.get("t") || q.get("scope") || undefined, trow: q.get("r") || undefined, bmode: q.get("m") || undefined, byear: Number(q.get("y")) || undefined,
+        ty0: Number(q.get("t0")) || undefined, ty1: Number(q.get("t1")) || undefined };
   }
   return { name: "route" };
 }
